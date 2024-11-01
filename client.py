@@ -11,7 +11,7 @@ SERVER_URL = 'http://app.taskflow.cloud:5555'
 # Wait for the connection to be established
 @sio.event
 def connect():
-    print("Connected to server")
+    print "Connected to server"
     # Example joint positions to send
     joint_positions = {
         "head": {"x": 250, "y": 90},
@@ -36,19 +36,19 @@ def connect():
 def send_joint_positions(joint_positions):
     # Emit the 'update_joints' event with the joint positions data
     sio.emit('update_joints', joint_positions)
-    print("Joint positions sent:", joint_positions)
+    print "Joint positions sent:", joint_positions
 
 # Event for disconnection
 @sio.event
 def disconnect():
-    print("Disconnected from server")
+    print "Disconnected from server"
 
 # Connect to the server
 try:
+    print "Attempting to connect to the server..."
     sio.connect(SERVER_URL)
-    print("Attempting to connect to the server...")
 except socketio.exceptions.ConnectionError as e:
-    print(f"Connection error: {e}")
+    print "Connection error:", e
 
 # Keep the script running to maintain connection
 try:
