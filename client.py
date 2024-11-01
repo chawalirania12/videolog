@@ -12,38 +12,23 @@ SERVER_URL = 'http://app.taskflow.cloud:5555'
 @sio.event
 def connect():
     print("Connected to server")
-    # Send joint positions right after connecting
-    # joint_positions = {
-    #     "head": {"x": 250, "y": 90},  # Move head slightly up
-    #     "left_shoulder": {"x": 220, "y": 150},  # Move left shoulder
-    #     "right_shoulder": {"x": 280, "y": 150},  # Move right shoulder
-    #     "left_elbow": {"x": 200, "y": 200},  # Move left elbow
-    #     "right_elbow": {"x": 300, "y": 200},  # Move right elbow
-    #     "left_hand": {"x": 175, "y": 250},  # Move left hand
-    #     "right_hand": {"x": 325, "y": 250},  # Move right hand
-    #     "left_hip": {"x": 220, "y": 250},  # Move left hip
-    #     "right_hip": {"x": 280, "y": 250},  # Move right hip
-    #     "left_knee": {"x": 220, "y": 350},  # Move left knee
-    #     "right_knee": {"x": 280, "y": 350},  # Move right knee
-    #     "left_foot": {"x": 220, "y": 450},  # Move left foot
-    #     "right_foot": {"x": 280, "y": 450}   # Move right foot
-    # }
-
+    # Example joint positions to send
     joint_positions = {
-    "head": {"x": 250, "y": 90},  # Move head slightly up
-    "left_shoulder": {"x": 220, "y": 150},  # Move left shoulder
-    "right_shoulder": {"x": 280, "y": 150},  # Move right shoulder
-    "left_elbow": {"x": 200, "y": 150},  # Move left elbow to the same y level
-    "right_elbow": {"x": 300, "y": 150},  # Move right elbow to the same y level
-    "left_hand": {"x": 175, "y": 150},  # Move left hand to the same y level
-    "right_hand": {"x": 325, "y": 150},  # Move right hand to the same y level
-    "left_hip": {"x": 220, "y": 250},  # Move left hip
-    "right_hip": {"x": 280, "y": 250},  # Move right hip
-    "left_knee": {"x": 220, "y": 350},  # Move left knee
-    "right_knee": {"x": 280, "y": 350},  # Move right knee
-    "left_foot": {"x": 220, "y": 450},  # Move left foot
-    "right_foot": {"x": 280, "y": 450}   # Move right foot
-}
+        "head": {"x": 250, "y": 90},
+        "left_shoulder": {"x": 220, "y": 150},
+        "right_shoulder": {"x": 280, "y": 150},
+        "left_elbow": {"x": 200, "y": 150},
+        "right_elbow": {"x": 300, "y": 150},
+        "left_hand": {"x": 175, "y": 150},
+        "right_hand": {"x": 325, "y": 150},
+        "left_hip": {"x": 220, "y": 250},
+        "right_hip": {"x": 280, "y": 250},
+        "left_knee": {"x": 220, "y": 350},
+        "right_knee": {"x": 280, "y": 350},
+        "left_foot": {"x": 220, "y": 450},
+        "right_foot": {"x": 280, "y": 450}
+    }
+
     # Send the joint positions
     send_joint_positions(joint_positions)
 
@@ -59,7 +44,11 @@ def disconnect():
     print("Disconnected from server")
 
 # Connect to the server
-sio.connect(SERVER_URL)
+try:
+    sio.connect(SERVER_URL)
+    print("Attempting to connect to the server...")
+except socketio.exceptions.ConnectionError as e:
+    print(f"Connection error: {e}")
 
 # Keep the script running to maintain connection
 try:
