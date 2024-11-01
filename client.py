@@ -48,7 +48,7 @@ try:
     sio.connect(SERVER_URL)
     print("Attempting to connect to the server...")
 except socketio.exceptions.ConnectionError as e:
-    print(f"Connection error:", e)
+    print("Connection error: {}".format(e))
 
 # Keep the script running to maintain connection
 try:
