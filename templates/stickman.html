@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stickman Animation</title>
+    <script src="https://cdn.socket.io/4.0.0/socket.io.min.js"></script>
+    <style>
+        canvas {
+            border: 1px solid black;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="stickFigureCanvas" width="500" height="500"></canvas>
+    <script>
+        const canvas = document.getElementById("stickFigureCanvas");
+        const ctx = canvas.getContext("2d");
+
+        const stickFigure = {
+            joints: {
+                head: { x: 250, y: 100 },
+                left_shoulder: { x: 225, y: 150 },
+                right_shoulder: { x: 275, y: 150 },
+                left_elbow: { x: 200, y: 200 },
+                right_elbow: { x: 300, y: 200 },
+                left_hand: { x: 175, y: 250 },
+                right_hand: { x: 325, y: 250 },
+                left_hip: { x: 225, y: 250 },
+                right_hip: { x: 275, y: 250 },
+                left_knee: { x: 225, y: 350 },
+                right_knee: { x: 275, y: 350 },
+                left_foot: { x: 225, y: 450 },
+                right_foot: { x: 275, y: 450 }
+            },
+            connections: [
+                ["head", "left_shoulder"],
+                ["head", "right_shoulder"],
+                ["left_shoulder", "right_shoulder"],
+                ["left_shoulder", "left_elbow"],
+                ["left_elbow", "left_hand"],
+                ["right_shoulder", "right_elbow"],
+                ["right_elbow", "right_hand"],
+                ["left_hip", "right_hip"],
+                ["left_shoulder", "left_hip"],
+                ["right_shoulder", "right_hip"],
+                ["left_hip", "left_knee"],
+                ["left_knee", "left_foot"],
+                ["right_hip", "right_knee"],
+                ["right_knee", "right_foot"]
+            ]
+        };
+
+        function drawStickFigure() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            stickFigure.connections.forEach(([joint1, joint2]) => {
+                const pos1 = stickFigure.joints[joint1];
+                const pos2 = stickFigure.joints[joint2];
+                ctx.beginPath();
+                ctx.moveTo(pos1.x, pos1.y);
+                ctx.lineTo(pos2.x, pos2.y);
+                ctx.strokeStyle = "black";
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            });
+
+            Object.values(stickFigure.joints).forEach(joint => {
+                ctx.beginPath();
+                ctx.arc(joint.x, joint.y, 5, 0, 2 * Math.PI);
+                ctx.fillStyle = "black";
+                ctx.fill();
+            });
+        }
+
+        // Initialize the stick figure on page load
+        drawStickFigure();
+
+        const socket = io('http://192.168.1.16:5000'); // Adjust the URL as needed
+
+        // Check connection status
+        socket.on('connect', () => {
+            console.log('Connected to server');
+        });
+
+        socket.on('disconnect', () => {
+            console.log('Disconnected from server');
+        });        
+
+        // Listen for joint updates from the server
+        socket.on('joint_update', (data) => {
+            console.log('Received joint update:', data);
+            // Update joint positions based on received data
+            for (const joint in data) {
+                if (stickFigure.joints[joint]) {
+                    stickFigure.joints[joint].x = data[joint].x;
+                    stickFigure.joints[joint].y = data[joint].y;
+                }
+            }
+            drawStickFigure(); // Redraw the stick figure after updating joint positions
+        });
+    </script>
+</body>
+</html>
