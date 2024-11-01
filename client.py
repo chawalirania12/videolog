@@ -5,7 +5,8 @@ import time
 sio = socketio.Client()
 
 # Define the server URL
-SERVER_URL = 'http://192.168.1.16:5000'  # Change if your server is on a different host or port
+# SERVER_URL = 'http://192.168.1.16:5555'
+SERVER_URL = 'http://app.taskflow.cloud:5555'
 
 # Wait for the connection to be established
 @sio.event
