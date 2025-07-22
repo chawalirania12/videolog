@@ -8,7 +8,8 @@ socketio = SocketIO(app)
 
 @app.route('/')
 def index():
-    return render_template('stickman3d.html')
+    # return render_template('stickman3d.html')
+    return render_template('3d.html')
 
 @socketio.on('update_joints')
 def handle_joint_update(data):
