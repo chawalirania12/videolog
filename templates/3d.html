@@ -1,102 +1,145 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <title>3D Stickman Controlled via Socket.IO</title>
-  <style>
-    body { margin: 0; overflow: hidden; }
-  </style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Stickman via Socket.IO</title>
+    <script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; }
+    </style>
 </head>
 <body>
-  <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
-  <script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
-  <script>
-    const socket = io('http://app.taskflow.cloud:5555');
-
+<script>
+    // Scene setup
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-    const renderer = new THREE.WebGLRenderer();
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
     document.body.appendChild(renderer.domElement);
 
+    camera.position.z = 500;
+
     const material = new THREE.MeshNormalMaterial();
 
-    function createLimb(length, radius = 0.15) {
-      return new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 8), material);
+    // Original joint structure
+    const stickFigure = {
+        joints: {
+            head: { x: 250, y: 100, z: 0 },
+            left_shoulder: { x: 225, y: 150, z: 0 },
+            right_shoulder: { x: 275, y: 150, z: 0 },
+            left_elbow: { x: 200, y: 200, z: 0 },
+            right_elbow: { x: 300, y: 200, z: 0 },
+            left_hand: { x: 175, y: 250, z: 0 },
+            right_hand: { x: 325, y: 250, z: 0 },
+            left_hip: { x: 225, y: 250, z: 0 },
+            right_hip: { x: 275, y: 250, z: 0 },
+            left_knee: { x: 225, y: 350, z: 0 },
+            right_knee: { x: 275, y: 350, z: 0 },
+            left_foot: { x: 225, y: 450, z: 0 },
+            right_foot: { x: 275, y: 450, z: 0 }
+        },
+        connections: [
+            ["head", "left_shoulder"],
+            ["head", "right_shoulder"],
+            ["left_shoulder", "right_shoulder"],
+            ["left_shoulder", "left_elbow"],
+            ["left_elbow", "left_hand"],
+            ["right_shoulder", "right_elbow"],
+            ["right_elbow", "right_hand"],
+            ["left_hip", "right_hip"],
+            ["left_shoulder", "left_hip"],
+            ["right_shoulder", "right_hip"],
+            ["left_hip", "left_knee"],
+            ["left_knee", "left_foot"],
+            ["right_hip", "right_knee"],
+            ["right_knee", "right_foot"]
+        ]
+    };
+
+    const jointMeshes = {};
+    const connectionLines = [];
+
+    // Create joints as spheres
+    for (const jointName in stickFigure.joints) {
+        const sphere = new THREE.Mesh(
+            new THREE.SphereGeometry(5, 8, 8),
+            material
+        );
+        scene.add(sphere);
+        jointMeshes[jointName] = sphere;
     }
 
-    function createJoint(radius = 0.2) {
-      return new THREE.Mesh(new THREE.SphereGeometry(radius, 8, 8), material);
+    // Create connections as lines
+    stickFigure.connections.forEach(([j1, j2]) => {
+        const geometry = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(),
+            new THREE.Vector3()
+        ]);
+        const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: 0x000000 }));
+        scene.add(line);
+        connectionLines.push({ joints: [j1, j2], line });
+    });
+
+    function updateStickman() {
+        // Update joint positions
+        for (const jointName in stickFigure.joints) {
+            const joint = stickFigure.joints[jointName];
+            const mesh = jointMeshes[jointName];
+            mesh.position.set(joint.x - 250, -(joint.y - 250), joint.z);
+        }
+
+        // Update connections
+        connectionLines.forEach(({ joints: [j1, j2], line }) => {
+            const pos1 = stickFigure.joints[j1];
+            const pos2 = stickFigure.joints[j2];
+
+            const positions = new Float32Array([
+                pos1.x - 250, -(pos1.y - 250), pos1.z,
+                pos2.x - 250, -(pos2.y - 250), pos2.z
+            ]);
+            line.geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            line.geometry.computeBoundingSphere();
+        });
     }
-
-    // Define parts
-    const torso = createLimb(2);
-    torso.position.y = 1;
-
-    const head = createJoint(0.3);
-    head.position.y = 2.5;
-
-    const leftArm = createLimb(1);
-    leftArm.position.set(-0.7, 1.5, 0);
-    leftArm.rotation.z = Math.PI / 2;
-
-    const rightArm = createLimb(1);
-    rightArm.position.set(0.7, 1.5, 0);
-    rightArm.rotation.z = Math.PI / 2;
-
-    const leftLeg = createLimb(1.2);
-    leftLeg.position.set(-0.4, 0, 0);
-
-    const rightLeg = createLimb(1.2);
-    rightLeg.position.set(0.4, 0, 0);
-
-    scene.add(torso, head, leftArm, rightArm, leftLeg, rightLeg);
-
-    camera.position.z = 5;
 
     function animate() {
-      requestAnimationFrame(animate);
-      renderer.render(scene, camera);
+        requestAnimationFrame(animate);
+        renderer.render(scene, camera);
     }
+
     animate();
+    updateStickman();
 
-    // === SOCKET.IO EVENTS ===
-    socket.on('server_position', data => {
-      console.log('server_position:', data);
-      // Example: data.data = "lat,lon,altitude,speed"
-      const [latitude, longitude, altitude, speed] = data.data.split(',');
-      // You can use latitude/longitude to move the stickman
-      torso.position.x = parseFloat(latitude) || 0;
-      torso.position.y = parseFloat(altitude) || 1; // altitude -> vertical
+    // === Socket.IO ===
+    const socket = io('http://app.taskflow.cloud:5555');
+
+    socket.on('connect', () => {
+        console.log('Connected to server');
     });
 
-    socket.on('move_left_arm', angle => {
-      leftArm.rotation.z = angle;
+    socket.on('disconnect', () => {
+        console.log('Disconnected from server');
     });
 
-    socket.on('move_right_arm', angle => {
-      rightArm.rotation.z = angle;
+    socket.on('joint_update', (data) => {
+        console.log('Received joint update:', data);
+        for (const joint in data) {
+            if (stickFigure.joints[joint]) {
+                stickFigure.joints[joint].x = data[joint].x;
+                stickFigure.joints[joint].y = data[joint].y;
+                stickFigure.joints[joint].z = data[joint].z || 0;
+            }
+        }
+        updateStickman();
     });
 
-    socket.on('move_left_leg', angle => {
-      leftLeg.rotation.z = angle;
-    });
-
-    socket.on('move_right_leg', angle => {
-      rightLeg.rotation.z = angle;
-    });
-
-    socket.on('rotate_torso', angle => {
-      torso.rotation.y = angle;
-    });
-
-    // Handle window resizing
     window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
     });
-
-  </script>
+</script>
 </body>
 </html>
