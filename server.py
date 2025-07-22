@@ -1,14 +1,14 @@
 from flask import Flask, render_template
 from flask_socketio import SocketIO, emit
-from flask_cors import CORS
+# from flask_cors import CORS
 
 app = Flask(__name__)
-CORS(app)
+# CORS(app)
 socketio = SocketIO(app)
 
 @app.route('/')
 def index():
-    return render_template('stickman.html')
+    return render_template('stickman3d.html')
 
 @socketio.on('update_joints')
 def handle_joint_update(data):
