@@ -16,4 +16,4 @@ def handle_joint_update(data):
     emit('joint_update', data, broadcast=True)
 
 if __name__ == '__main__':
-    socketio.run(app, host='0.0.0.0', port=5555, , allow_unsafe_werkzeug=True)
+    socketio.run(app, host='0.0.0.0', port=5555, allow_unsafe_werkzeug=True)
