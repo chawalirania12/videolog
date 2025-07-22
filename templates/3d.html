@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>3D Stickman Controlled via Socket.IO</title>
+  <style>
+    body { margin: 0; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+  <script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+  <script>
+    const socket = io('http://app.taskflow.cloud:5555');
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const material = new THREE.MeshNormalMaterial();
+
+    function createLimb(length, radius = 0.15) {
+      return new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 8), material);
+    }
+
+    function createJoint(radius = 0.2) {
+      return new THREE.Mesh(new THREE.SphereGeometry(radius, 8, 8), material);
+    }
+
+    // Define parts
+    const torso = createLimb(2);
+    torso.position.y = 1;
+
+    const head = createJoint(0.3);
+    head.position.y = 2.5;
+
+    const leftArm = createLimb(1);
+    leftArm.position.set(-0.7, 1.5, 0);
+    leftArm.rotation.z = Math.PI / 2;
+
+    const rightArm = createLimb(1);
+    rightArm.position.set(0.7, 1.5, 0);
+    rightArm.rotation.z = Math.PI / 2;
+
+    const leftLeg = createLimb(1.2);
+    leftLeg.position.set(-0.4, 0, 0);
+
+    const rightLeg = createLimb(1.2);
+    rightLeg.position.set(0.4, 0, 0);
+
+    scene.add(torso, head, leftArm, rightArm, leftLeg, rightLeg);
+
+    camera.position.z = 5;
+
+    function animate() {
+      requestAnimationFrame(animate);
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    // === SOCKET.IO EVENTS ===
+    socket.on('server_position', data => {
+      console.log('server_position:', data);
+      // Example: data.data = "lat,lon,altitude,speed"
+      const [latitude, longitude, altitude, speed] = data.data.split(',');
+      // You can use latitude/longitude to move the stickman
+      torso.position.x = parseFloat(latitude) || 0;
+      torso.position.y = parseFloat(altitude) || 1; // altitude -> vertical
+    });
+
+    socket.on('move_left_arm', angle => {
+      leftArm.rotation.z = angle;
+    });
+
+    socket.on('move_right_arm', angle => {
+      rightArm.rotation.z = angle;
+    });
+
+    socket.on('move_left_leg', angle => {
+      leftLeg.rotation.z = angle;
+    });
+
+    socket.on('move_right_leg', angle => {
+      rightLeg.rotation.z = angle;
+    });
+
+    socket.on('rotate_torso', angle => {
+      torso.rotation.y = angle;
+    });
+
+    // Handle window resizing
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+  </script>
+</body>
+</html>
