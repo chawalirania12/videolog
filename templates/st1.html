@@ -68,6 +68,10 @@
     const jointMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 });
     const boneMaterial = new THREE.LineBasicMaterial({ color: 0x000000 });
 
+    for (const name in joints) {
+        joints[name].y *= -1;
+    }
+
     // create spheres for joints
     const jointGeometry = new THREE.SphereGeometry(5, 16, 16);
     for (const name in joints) {
