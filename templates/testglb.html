@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>GLB Skeleton + Socket.IO + Smooth Motion</title>
+  <style>
+    body { margin: 0; overflow: hidden; }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+
+<!-- socket.io global -->
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+
+<script type="module">
+import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";
+import { GLTFLoader } from "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
+
+// --- Scene & Camera ---
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x222222);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+camera.position.set(0, 2, 5);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// --- Lights ---
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
+scene.add(hemiLight);
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+dirLight.position.set(5, 10, 7);
+scene.add(dirLight);
+
+// --- Load GLB ---
+const loader = new GLTFLoader();
+let model, skeletonHelper, bonesMap = {};
+
+loader.load(
+  "rig.glb", // must be in same folder
+  (gltf) => {
+    model = gltf.scene;
+    scene.add(model);
+    console.log("GLB loaded!");
+
+    // Skeleton Helper
+    model.traverse((child) => {
+      if (child.isSkinnedMesh) {
+        skeletonHelper = new THREE.SkeletonHelper(child);
+        skeletonHelper.material.linewidth = 2;
+        scene.add(skeletonHelper);
+
+        child.skeleton.bones.forEach(b => bonesMap[b.name] = b);
+        console.log("Bones mapped:", Object.keys(bonesMap));
+      }
+    });
+  },
+  undefined,
+  (err) => console.error("GLB load error:", err)
+);
+
+// --- Socket.IO ---
+const socket = io("http://app.taskflow.cloud:5555"); // your server
+socket.on("connect", () => console.log("Connected to socket.io server"));
+
+// --- Target joint data ---
+const targetPositions = {};
+
+// receive joint updates
+socket.on("joint_update", (data) => {
+  for (const jointName in data) {
+    const { x, y, z } = data[jointName];
+    // optional: flip Y if needed, or scale
+    targetPositions[jointName] = new THREE.Vector3(x, y, z);
+  }
+});
+
+// --- Animate Loop ---
+function animate() {
+  requestAnimationFrame(animate);
+
+  // iterate bones
+  for (const name in bonesMap) {
+    const bone = bonesMap[name];
+    if (!bone) continue;
+
+    // position interpolation (optional: for root bone only)
+    if (targetPositions[name]) {
+      bone.position.lerp(targetPositions[name], 0.2);
+    }
+
+    // rotation interpolation
+    if (bone.children.length > 0) {
+      const child = bone.children[0];
+      if (targetPositions[name] && targetPositions[child.name]) {
+        const from = bone.getWorldPosition(new THREE.Vector3());
+        const to = targetPositions[child.name];
+
+        const dir = new THREE.Vector3().subVectors(to, from).normalize();
+        const quat = new THREE.Quaternion();
+        quat.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); // Y-up
+        bone.quaternion.slerp(quat, 0.2); // smooth rotation
+      }
+    }
+  }
+
+  if (skeletonHelper) skeletonHelper.update();
+  renderer.render(scene, camera);
+}
+
+animate();
+
+// --- Resize ---
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+
+</body>
+</html>
