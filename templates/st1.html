@@ -20,6 +20,7 @@
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0xffffff);
     document.body.appendChild(renderer.domElement);
 
     // simple ambient light
@@ -117,6 +118,8 @@
     // --- HANDLE WINDOW RESIZE ---
     window.addEventListener('resize', () => {
         camera.aspect = window.innerWidth / window.innerHeight;
+        camera.position.set(0, 0, 300);
+        camera.lookAt(0, 0, 0);
         camera.updateProjectionMatrix();
         renderer.setSize(window.innerWidth, window.innerHeight);
     });
