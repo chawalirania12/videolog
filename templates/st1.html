@@ -28,22 +28,21 @@
     scene.add(light);
 
     // --- STICKMAN DEFINITION ---
-    const joints = {
-        head: new THREE.Vector3(0, 100, 0),
-        left_shoulder: new THREE.Vector3(-25, 50, 0),
-        right_shoulder: new THREE.Vector3(25, 50, 0),
-        left_elbow: new THREE.Vector3(-50, 0, 0),
-        right_elbow: new THREE.Vector3(50, 0, 0),
-        left_hand: new THREE.Vector3(-75, -50, 0),
-        right_hand: new THREE.Vector3(75, -50, 0),
-        left_hip: new THREE.Vector3(-25, -50, 0),
-        right_hip: new THREE.Vector3(25, -50, 0),
-        left_knee: new THREE.Vector3(-25, -150, 0),
-        right_knee: new THREE.Vector3(25, -150, 0),
-        left_foot: new THREE.Vector3(-25, -250, 0),
-        right_foot: new THREE.Vector3(25, -250, 0)
-    };
-
+const joints = {
+    head: new THREE.Vector3(0, -100, 0),
+    left_shoulder: new THREE.Vector3(-25, -50, 0),
+    right_shoulder: new THREE.Vector3(25, -50, 0),
+    left_elbow: new THREE.Vector3(-50, 0, 0),
+    right_elbow: new THREE.Vector3(50, 0, 0),
+    left_hand: new THREE.Vector3(-75, 50, 0),
+    right_hand: new THREE.Vector3(75, 50, 0),
+    left_hip: new THREE.Vector3(-25, 50, 0),
+    right_hip: new THREE.Vector3(25, 50, 0),
+    left_knee: new THREE.Vector3(-25, 150, 0),
+    right_knee: new THREE.Vector3(25, 150, 0),
+    left_foot: new THREE.Vector3(-25, 250, 0),
+    right_foot: new THREE.Vector3(25, 250, 0)
+};
     const connections = [
         ["head", "left_shoulder"],
         ["head", "right_shoulder"],
@@ -67,10 +66,6 @@
 
     const jointMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 });
     const boneMaterial = new THREE.LineBasicMaterial({ color: 0x000000 });
-
-    for (const name in joints) {
-        joints[name].y *= -1;
-    }
 
     // create spheres for joints
     const jointGeometry = new THREE.SphereGeometry(5, 16, 16);
@@ -99,7 +94,7 @@
     socket.on('joint_update', (data) => {
         for (const joint in data) {
             if (jointMeshes[joint]) {
-                jointMeshes[joint].position.set(data[joint].x, data[joint].y, data[joint].z || 0);
+                jointMeshes[joint].position.set(data[joint].x, -data[joint].y, data[joint].z || 0);
             }
         }
         // update bone positions
