@@ -15,49 +15,46 @@
 <script>
     // --- THREE.JS SETUP ---
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-    camera.position.z = 500;
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+    camera.position.set(0, 0, 400);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setClearColor(0xffffff);
     document.body.appendChild(renderer.domElement);
 
-    // simple ambient light
+    // Orbit controls for rotating/zooming the scene
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.1;
+
+    // Ambient light
     const light = new THREE.AmbientLight(0xffffff);
     scene.add(light);
 
     // --- STICKMAN DEFINITION ---
-const joints = {
-    head: new THREE.Vector3(0, -100, 0),
-    left_shoulder: new THREE.Vector3(-25, -50, 0),
-    right_shoulder: new THREE.Vector3(25, -50, 0),
-    left_elbow: new THREE.Vector3(-50, 0, 0),
-    right_elbow: new THREE.Vector3(50, 0, 0),
-    left_hand: new THREE.Vector3(-75, 50, 0),
-    right_hand: new THREE.Vector3(75, 50, 0),
-    left_hip: new THREE.Vector3(-25, 50, 0),
-    right_hip: new THREE.Vector3(25, 50, 0),
-    left_knee: new THREE.Vector3(-25, 150, 0),
-    right_knee: new THREE.Vector3(25, 150, 0),
-    left_foot: new THREE.Vector3(-25, 250, 0),
-    right_foot: new THREE.Vector3(25, 250, 0)
-};
+    const joints = {
+        head: new THREE.Vector3(0, -100, 0),
+        left_shoulder: new THREE.Vector3(-25, -50, 0),
+        right_shoulder: new THREE.Vector3(25, -50, 0),
+        left_elbow: new THREE.Vector3(-50, 0, 0),
+        right_elbow: new THREE.Vector3(50, 0, 0),
+        left_hand: new THREE.Vector3(-75, 50, 0),
+        right_hand: new THREE.Vector3(75, 50, 0),
+        left_hip: new THREE.Vector3(-25, 50, 0),
+        right_hip: new THREE.Vector3(25, 50, 0),
+        left_knee: new THREE.Vector3(-25, 150, 0),
+        right_knee: new THREE.Vector3(25, 150, 0),
+        left_foot: new THREE.Vector3(-25, 250, 0),
+        right_foot: new THREE.Vector3(25, 250, 0)
+    };
+
     const connections = [
-        ["head", "left_shoulder"],
-        ["head", "right_shoulder"],
-        ["left_shoulder", "right_shoulder"],
-        ["left_shoulder", "left_elbow"],
-        ["left_elbow", "left_hand"],
-        ["right_shoulder", "right_elbow"],
-        ["right_elbow", "right_hand"],
-        ["left_hip", "right_hip"],
-        ["left_shoulder", "left_hip"],
-        ["right_shoulder", "right_hip"],
-        ["left_hip", "left_knee"],
-        ["left_knee", "left_foot"],
-        ["right_hip", "right_knee"],
-        ["right_knee", "right_foot"]
+        ["head","left_shoulder"],["head","right_shoulder"],["left_shoulder","right_shoulder"],
+        ["left_shoulder","left_elbow"],["left_elbow","left_hand"],["right_shoulder","right_elbow"],
+        ["right_elbow","right_hand"],["left_hip","right_hip"],["left_shoulder","left_hip"],
+        ["right_shoulder","right_hip"],["left_hip","left_knee"],["left_knee","left_foot"],
+        ["right_hip","right_knee"],["right_knee","right_foot"]
     ];
 
     // --- CREATE THREE.JS OBJECTS FOR JOINTS AND BONES ---
@@ -67,61 +64,76 @@ const joints = {
     const jointMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 });
     const boneMaterial = new THREE.LineBasicMaterial({ color: 0x000000 });
 
-    // create spheres for joints
-    const jointGeometry = new THREE.SphereGeometry(5, 16, 16);
-    for (const name in joints) {
+    const jointGeometry = new THREE.SphereGeometry(5,16,16);
+    for(const name in joints){
         const mesh = new THREE.Mesh(jointGeometry, jointMaterial);
         mesh.position.copy(joints[name]);
         scene.add(mesh);
         jointMeshes[name] = mesh;
     }
 
-    // create lines for bones
-    connections.forEach(([j1, j2]) => {
-        const points = [joints[j1], joints[j2]];
-        const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    connections.forEach(([j1,j2])=>{
+        const geometry = new THREE.BufferGeometry().setFromPoints([joints[j1],joints[j2]]);
         const line = new THREE.Line(geometry, boneMaterial);
         scene.add(line);
-        boneMeshes.push({ line, j1, j2 });
+        boneMeshes.push({line,j1,j2});
     });
+
+    // --- SMOOTH INTERPOLATION SETUP ---
+    const targetPositions = {};
+    for(const name in joints){
+        targetPositions[name] = joints[name].clone();
+    }
+    const lerpSpeed = 0.1; // smaller = slower smoothing
 
     // --- SOCKET.IO SETUP ---
     const socket = io('http://app.taskflow.cloud:5555');
 
-    socket.on('connect', () => console.log('Connected to server'));
-    socket.on('disconnect', () => console.log('Disconnected from server'));
+    socket.on('connect',()=>console.log('Connected to server'));
+    socket.on('disconnect',()=>console.log('Disconnected from server'));
 
-    socket.on('joint_update', (data) => {
-        for (const joint in data) {
-            if (jointMeshes[joint]) {
-                jointMeshes[joint].position.set(data[joint].x, -data[joint].y, data[joint].z || 0);
+    socket.on('joint_update',(data)=>{
+        for(const joint in data){
+            if(targetPositions[joint]){
+                targetPositions[joint].set(
+                    data[joint].x,
+                    -data[joint].y, // invert y to match three.js coordinates
+                    data[joint].z||0
+                );
             }
         }
-        // update bone positions
-        boneMeshes.forEach(({ line, j1, j2 }) => {
+    });
+
+    // --- ANIMATION LOOP ---
+    function animate(){
+        requestAnimationFrame(animate);
+
+        // smooth interpolation for joints
+        for(const name in jointMeshes){
+            jointMeshes[name].position.lerp(targetPositions[name], lerpSpeed);
+        }
+
+        // update bones
+        boneMeshes.forEach(({line,j1,j2})=>{
             line.geometry.setFromPoints([
                 jointMeshes[j1].position,
                 jointMeshes[j2].position
             ]);
             line.geometry.attributes.position.needsUpdate = true;
         });
-    });
 
-    // --- ANIMATION LOOP ---
-    function animate() {
-        requestAnimationFrame(animate);
-        renderer.render(scene, camera);
+        controls.update();
+        renderer.render(scene,camera);
     }
     animate();
 
     // --- HANDLE WINDOW RESIZE ---
-    window.addEventListener('resize', () => {
-        camera.aspect = window.innerWidth / window.innerHeight;
-        camera.position.set(0, 0, 300);
-        camera.lookAt(0, 0, 0);
+    window.addEventListener('resize',()=>{
+        camera.aspect = window.innerWidth/window.innerHeight;
         camera.updateProjectionMatrix();
         renderer.setSize(window.innerWidth, window.innerHeight);
     });
+
 </script>
 </body>
 </html>
