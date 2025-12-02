@@ -9,7 +9,7 @@ socketio = SocketIO(app, cors_allowed_origins="*")
 
 @app.route('/')
 def index():
-    return render_template('stickman3d.html')
+    return render_template('st1.html')
     # return render_template('3d.html')
 
 @socketio.on('update_joints')
