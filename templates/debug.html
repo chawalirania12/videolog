@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stickman from Mediapipe Data</title>
+<style>
+    html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#111; }
+    canvas { width:100%; height:100%; display:block; background:#111; }
+</style>
+</head>
+<body>
+<canvas id="stickCanvas"></canvas>
+<script>
+const canvas = document.getElementById("stickCanvas");
+const ctx = canvas.getContext("2d");
+
+// --- Stickman data from Mediapipe ---
+const stickFigure = {
+    joints: {
+        head: { x: 196, y: 192, z: -0.43823233 },
+        left_shoulder: { x: 228, y: 213, z: -0.27439082 },
+        right_shoulder: { x: 173, y: 214, z: -0.24505116 },
+        left_elbow: { x: 246, y: 177, z: -0.41726148 },
+        right_elbow: { x: 156, y: 177, z: -0.34039238 },
+        left_hand: { x: 250, y: 136, z: -0.52419025 },
+        right_hand: { x: 156, y: 135, z: -0.39757523 },
+        left_hip: { x: 217, y: 294, z: -0.0015331741 },
+        right_hip: { x: 179, y: 294, z: 0.0015967324 },
+        left_knee: { x: 215, y: 353, z: -0.022734102 },
+        right_knee: { x: 184, y: 352, z: 0.0011533492 },
+        left_foot: { x: 210, y: 377, z: 0.41667414 },
+        right_foot: { x: 182, y: 378, z: 0.38217503 }
+    },
+    connections: [
+        ["head", "left_shoulder"],
+        ["head", "right_shoulder"],
+        ["left_shoulder", "right_shoulder"],
+        ["left_shoulder", "left_elbow"],
+        ["left_elbow", "left_hand"],
+        ["right_shoulder", "right_elbow"],
+        ["right_elbow", "right_hand"],
+        ["left_hip", "right_hip"],
+        ["left_shoulder", "left_hip"],
+        ["right_shoulder", "right_hip"],
+        ["left_hip", "left_knee"],
+        ["left_knee", "left_foot"],
+        ["right_hip", "right_knee"],
+        ["right_knee", "right_foot"]
+    ]
+};
+
+// --- Project 3D to 2D ---
+function project3D(joint, scale, offsetX, offsetY){
+    return {
+        x: (joint.x - centerHipX) * scale + offsetX,
+        y: (joint.y - centerHipY) * scale + offsetY
+    };
+}
+
+// --- Draw stick figure ---
+function drawStickFigure(){
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const offsetX = canvas.width/2;
+    const offsetY = canvas.height/2;
+
+    // Bones
+    stickFigure.connections.forEach(([j1,j2])=>{
+        const pos1 = project3D(stickFigure.joints[j1], scale, offsetX, offsetY);
+        const pos2 = project3D(stickFigure.joints[j2], scale, offsetX, offsetY);
+        ctx.beginPath();
+        ctx.moveTo(pos1.x, pos1.y);
+        ctx.lineTo(pos2.x, pos2.y);
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    });
+
+    // Joints
+    Object.values(stickFigure.joints).forEach(j=>{
+        const pos = project3D(j, scale, offsetX, offsetY);
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, 4, 0, Math.PI*2);
+        ctx.fillStyle = "orange";
+        ctx.fill();
+    });
+}
+
+// --- Resize and scale ---
+let scale = 0.8; // smaller scale for arms visibility
+let centerHipX = (stickFigure.joints.left_hip.x + stickFigure.joints.right_hip.x)/2;
+let centerHipY = (stickFigure.joints.left_hip.y + stickFigure.joints.right_hip.y)/2;
+
+function resizeCanvas(){
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    drawStickFigure();
+}
+
+window.addEventListener("resize", resizeCanvas);
+resizeCanvas();
+</script>
+</body>
+</html>

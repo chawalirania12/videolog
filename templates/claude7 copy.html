@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PoseTrainer 3D</title>
+
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:100%; height:100%; background:#0d0d0f; overflow:hidden; }
+  canvas { width:100%; height:100%; display:block; }
+
+  #ui {
+    position: fixed;
+    top: 12px; left: 12px;
+    color: #eee;
+    font-family: 'Segoe UI', sans-serif;
+    font-size: 13px;
+    background: rgba(0,0,0,0.6);
+    padding: 12px 18px;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,0.1);
+    min-width: 220px;
+    z-index: 10;
+  }
+  #ui h3 { font-size:16px; margin-bottom:10px; color:#7cf; letter-spacing:1px; }
+  .row { margin: 4px 0; display:flex; align-items:center; gap:8px; }
+  .dot {
+    width:10px; height:10px; border-radius:50%;
+    background:#444; flex-shrink:0;
+    transition: background 0.3s, box-shadow 0.3s;
+  }
+  .dot.green { background:#3f6; box-shadow:0 0 8px #3f6; }
+  .dot.red   { background:#f44; box-shadow:0 0 8px #f44; }
+  .dot.yellow{ background:#fa0; box-shadow:0 0 8px #fa0; }
+  #ups { color:#888; font-size:11px; margin-top:8px; }
+</style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+
+<div id="ui">
+  <h3>🏃 PoseTrainer 3D</h3>
+  <div class="row">
+    <div class="dot" id="ws-dot"></div>
+    <span id="ws-label">Connexion...</span>
+  </div>
+  <div class="row">
+    <div class="dot" id="pose-dot"></div>
+    <span id="pose-label">En attente pose...</span>
+  </div>
+  <div id="ups">Updates/s: 0</div>
+</div>
+
+<script>
+// ════════════════════════════════════════════════
+//  ENGINE
+// ════════════════════════════════════════════════
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true);
+const scene  = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color4(0.05, 0.05, 0.09, 1);
+
+const camera = new BABYLON.ArcRotateCamera("cam",
+    -Math.PI/2, Math.PI/3.2, 7,
+    new BABYLON.Vector3(0, 0.3, 0), scene);
+camera.lowerRadiusLimit = 2;
+camera.upperRadiusLimit = 20;
+camera.attachControl(canvas, true);
+
+const hemi = new BABYLON.HemisphericLight("h",
+    new BABYLON.Vector3(0,1,0), scene);
+hemi.intensity = 0.75;
+
+const dir = new BABYLON.DirectionalLight("d",
+    new BABYLON.Vector3(-1,-2,-1), scene);
+dir.position  = new BABYLON.Vector3(5,10,5);
+dir.intensity = 0.9;
+
+// Sol + grille
+const ground = BABYLON.MeshBuilder.CreateGround("g",
+    {width:8, height:8}, scene);
+const gMat = new BABYLON.StandardMaterial("gm", scene);
+gMat.diffuseColor  = new BABYLON.Color3(0.12, 0.12, 0.15);
+gMat.specularColor = BABYLON.Color3.Black();
+ground.material = gMat;
+ground.position.y = -1.8;
+
+const gridMesh = BABYLON.MeshBuilder.CreateGround("grid",
+    {width:8, height:8, subdivisions:16}, scene);
+const gridMat = new BABYLON.StandardMaterial("gridm", scene);
+gridMat.wireframe    = true;
+gridMat.diffuseColor = new BABYLON.Color3(0.18, 0.22, 0.32);
+gridMesh.material    = gridMat;
+gridMesh.position.y  = -1.79;
+
+// ════════════════════════════════════════════════
+//  MATÉRIAUX
+// ════════════════════════════════════════════════
+function mat(name, hex, emissiveFactor = 0.18) {
+    const m = new BABYLON.StandardMaterial(name, scene);
+    const c = BABYLON.Color3.FromHexString(hex);
+    m.diffuseColor  = c;
+    m.emissiveColor = c.scale(emissiveFactor);
+    m.specularColor = new BABYLON.Color3(0.3,0.3,0.3);
+    return m;
+}
+
+const MATS = {
+    head:  mat("mH",  "#4FC3F7", 0.3),
+    torso: mat("mT",  "#7986CB"),
+    arm:   mat("mA",  "#81C784"),
+    leg:   mat("mL",  "#FFB74D"),
+    joint: mat("mJ",  "#CFD8DC", 0.1),
+    hand:  mat("mHd", "#EF9A9A"),
+    foot:  mat("mF",  "#BCAAA4"),
+};
+
+// ════════════════════════════════════════════════
+//  POSE T-POSE PAR DÉFAUT (visible avant la webcam)
+// ════════════════════════════════════════════════
+const DEFAULT_POSE = {
+    head:           { x:  0.00, y:  1.70, z: 0 },
+    left_shoulder:  { x: -0.45, y:  1.30, z: 0 },
+    right_shoulder: { x:  0.45, y:  1.30, z: 0 },
+    left_elbow:     { x: -0.90, y:  1.30, z: 0 },
+    right_elbow:    { x:  0.90, y:  1.30, z: 0 },
+    left_hand:      { x: -1.30, y:  1.30, z: 0 },
+    right_hand:     { x:  1.30, y:  1.30, z: 0 },
+    left_hip:       { x: -0.22, y:  0.70, z: 0 },
+    right_hip:      { x:  0.22, y:  0.70, z: 0 },
+    left_knee:      { x: -0.22, y: -0.30, z: 0 },
+    right_knee:     { x:  0.22, y: -0.30, z: 0 },
+    left_foot:      { x: -0.22, y: -1.30, z: 0 },
+    right_foot:     { x:  0.22, y: -1.30, z: 0 },
+};
+
+// ════════════════════════════════════════════════
+//  JOINTS — sphères
+// ════════════════════════════════════════════════
+const JOINT_CONFIG = {
+    head:           { r: 0.10, mat: "head"  },
+    left_shoulder:  { r: 0.07, mat: "joint" },
+    right_shoulder: { r: 0.07, mat: "joint" },
+    left_elbow:     { r: 0.06, mat: "joint" },
+    right_elbow:    { r: 0.06, mat: "joint" },
+    left_hand:      { r: 0.06, mat: "hand"  },
+    right_hand:     { r: 0.06, mat: "hand"  },
+    left_hip:       { r: 0.07, mat: "joint" },
+    right_hip:      { r: 0.07, mat: "joint" },
+    left_knee:      { r: 0.06, mat: "joint" },
+    right_knee:     { r: 0.06, mat: "joint" },
+    left_foot:      { r: 0.06, mat: "foot"  },
+    right_foot:     { r: 0.06, mat: "foot"  },
+};
+
+const jointMeshes = {};
+
+Object.entries(JOINT_CONFIG).forEach(([name, cfg]) => {
+    const s = BABYLON.MeshBuilder.CreateSphere(name,
+        { diameter: cfg.r * 2, segments: 8 }, scene);
+    s.material = MATS[cfg.mat];
+
+    // Position initiale = T-Pose
+    const def = DEFAULT_POSE[name];
+    s.position = new BABYLON.Vector3(def.x, def.y, def.z);
+
+    jointMeshes[name] = s;
+});
+
+// ════════════════════════════════════════════════
+//  OS — cylindres
+// ════════════════════════════════════════════════
+const BONES_DEF = [
+    // Cou
+    ["head",           "left_shoulder",  "torso", 0.025],
+    ["head",           "right_shoulder", "torso", 0.025],
+    // Épaules
+    ["left_shoulder",  "right_shoulder", "torso", 0.030],
+    // Torse
+    ["left_shoulder",  "left_hip",       "torso", 0.030],
+    ["right_shoulder", "right_hip",      "torso", 0.030],
+    // Bassin
+    ["left_hip",       "right_hip",      "torso", 0.030],
+    // Bras gauche
+    ["left_shoulder",  "left_elbow",     "arm",   0.025],
+    ["left_elbow",     "left_hand",      "arm",   0.022],
+    // Bras droit
+    ["right_shoulder", "right_elbow",    "arm",   0.025],
+    ["right_elbow",    "right_hand",     "arm",   0.022],
+    // Jambe gauche
+    ["left_hip",       "left_knee",      "leg",   0.030],
+    ["left_knee",      "left_foot",      "leg",   0.025],
+    // Jambe droite
+    ["right_hip",      "right_knee",     "leg",   0.030],
+    ["right_knee",     "right_foot",     "leg",   0.025],
+];
+
+const boneMeshes = {};
+
+BONES_DEF.forEach(([a, b, matKey, diam], i) => {
+    const key = `${a}__${b}`;
+    const cyl = BABYLON.MeshBuilder.CreateCylinder(`bone_${i}`, {
+        height: 1, diameter: diam, tessellation: 10
+    }, scene);
+    cyl.material = MATS[matKey];
+    boneMeshes[key] = { mesh: cyl, a, b };
+});
+
+// ════════════════════════════════════════════════
+//  FONCTION : orienter un cylindre entre 2 points
+// ════════════════════════════════════════════════
+function updateBone(boneObj) {
+    const { mesh, a, b } = boneObj;
+    const posA = jointMeshes[a].position;
+    const posB = jointMeshes[b].position;
+
+    // Centre
+    mesh.position = BABYLON.Vector3.Center(posA, posB);
+
+    // Longueur
+    const dist = BABYLON.Vector3.Distance(posA, posB);
+    if (dist < 0.001) { mesh.isVisible = false; return; }
+    mesh.isVisible = true;
+    mesh.scaling.y = dist;
+
+    // Rotation : aligner axe Y local → direction A→B
+    const dir = posB.subtract(posA).normalize();
+    const up  = BABYLON.Vector3.Up();
+    const dot = BABYLON.Vector3.Dot(up, dir);
+
+    if (Math.abs(dot) > 0.9999) {
+        mesh.rotationQuaternion = dot > 0
+            ? BABYLON.Quaternion.Identity()
+            : BABYLON.Quaternion.RotationAxis(
+                new BABYLON.Vector3(1,0,0), Math.PI);
+    } else {
+        const axis  = BABYLON.Vector3.Cross(up, dir).normalize();
+        const angle = Math.acos(Math.min(Math.max(dot, -1), 1));
+        mesh.rotationQuaternion =
+            BABYLON.Quaternion.RotationAxis(axis, angle);
+    }
+}
+
+// Initialiser les os avec la T-Pose
+Object.values(boneMeshes).forEach(updateBone);
+
+// ════════════════════════════════════════════════
+//  LISSAGE CLIENT
+// ════════════════════════════════════════════════
+const ALPHA = 0.4;   // vitesse de suivi : plus grand = plus réactif
+const smoothPos = {};
+
+function applyData(data) {
+    let updated = false;
+
+    Object.keys(JOINT_CONFIG).forEach(name => {
+        if (!data[name]) return;
+        updated = true;
+
+        const target = new BABYLON.Vector3(
+            data[name].x,
+            data[name].y,
+            data[name].z
+        );
+
+        if (!smoothPos[name]) {
+            smoothPos[name] = target.clone();
+        } else {
+            smoothPos[name] = BABYLON.Vector3.Lerp(
+                smoothPos[name], target, ALPHA
+            );
+        }
+
+        jointMeshes[name].position = smoothPos[name].clone();
+    });
+
+    if (updated) {
+        Object.values(boneMeshes).forEach(updateBone);
+    }
+}
+
+// ════════════════════════════════════════════════
+//  SOCKET.IO
+// ════════════════════════════════════════════════
+const SERVER = 'http://localhost:5555';   // ← même que server.py
+
+const socket = io(SERVER, {
+    transports: ['websocket', 'polling'],
+    reconnectionAttempts: 50,
+    reconnectionDelay: 1000,
+});
+
+const wsDot    = document.getElementById('ws-dot');
+const wsLabel  = document.getElementById('ws-label');
+const poseDot  = document.getElementById('pose-dot');
+const poseLabel= document.getElementById('pose-label');
+const upsEl    = document.getElementById('ups');
+
+let pktCount = 0, lastT = Date.now();
+
+socket.on('connect', () => {
+    wsDot.className  = 'dot green';
+    wsLabel.textContent = 'Serveur connecté ✓';
+    console.log("✅ WS connecté");
+});
+
+socket.on('disconnect', () => {
+    wsDot.className  = 'dot red';
+    wsLabel.textContent = 'Serveur déconnecté';
+    poseDot.className = 'dot red';
+    poseLabel.textContent = 'Signal perdu';
+});
+
+socket.on('connect_error', (e) => {
+    wsDot.className  = 'dot red';
+    wsLabel.textContent = 'Erreur connexion';
+    console.warn("WS erreur:", e.message);
+});
+
+socket.on('joint_update', (data) => {
+    if (!data) return;
+
+    applyData(data);
+
+    poseDot.className   = 'dot green';
+    poseLabel.textContent = 'Squelette actif ✓';
+
+    pktCount++;
+    const now = Date.now();
+    if (now - lastT >= 1000) {
+        upsEl.textContent = `Updates/s: ${pktCount}`;
+        pktCount = 0;
+        lastT    = now;
+    }
+
+    clearTimeout(window._poseTimer);
+    window._poseTimer = setTimeout(() => {
+        poseDot.className   = 'dot yellow';
+        poseLabel.textContent = 'Signal faible...';
+    }, 1500);
+});
+
+// ════════════════════════════════════════════════
+//  RENDER LOOP
+// ════════════════════════════════════════════════
+engine.runRenderLoop(() => scene.render());
+window.addEventListener("resize", () => engine.resize());
+
+console.log("🎮 Babylon prêt — en attente de données pose...");
+</script>
+</body>
+</html>

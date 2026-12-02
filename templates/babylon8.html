@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8" />
+    <title>Babylon.js Head Bone Test – Dramatic</title>
+    <script src="https://cdn.babylonjs.com/babylon.js"></script>
+    <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; }
+        #renderCanvas { width: 100%; height: 100%; display: block; }
+    </style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<script>
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true);
+
+async function createScene() {
+    const scene = new BABYLON.Scene(engine);
+    scene.clearColor = new BABYLON.Color4(0.1,0.1,0.1,1);
+
+    const camera = new BABYLON.ArcRotateCamera("cam", Math.PI/2, Math.PI/2.2, 3, BABYLON.Vector3.Zero(), scene);
+    camera.attachControl(canvas, true);
+
+    new BABYLON.HemisphericLight("light", new BABYLON.Vector3(1,1,0), scene);
+
+    // --- Load GLB inside async function
+    const result = await BABYLON.SceneLoader.ImportMeshAsync("", "./", "try.glb", scene);
+    console.log("✅ GLB loaded, meshes:", result.meshes.map(m => m.name));
+    console.log("✅ Skeletons:", result.skeletons.map(s => s.name));
+
+    if (!result.meshes.length || !result.skeletons.length) {
+        console.error("❌ No meshes or skeletons found!");
+        return scene;
+    }
+
+    const skeleton = result.skeletons[0];
+
+    // --- Recursive binding of skeleton to any skinned mesh ---
+    function bindSkeletonDeep(node, skeleton) {
+        if (node instanceof BABYLON.Mesh && node.isVerticesDataPresent("matricesIndices")) {
+            node.skeleton = skeleton;
+            console.log("✅ Skeleton bound to skinned mesh:", node.name);
+        }
+        if (node.getChildren) {
+            node.getChildren().forEach(child => bindSkeletonDeep(child, skeleton));
+        }
+    }
+    result.meshes.forEach(m => bindSkeletonDeep(m, skeleton));
+
+    skeleton.prepare();
+    skeleton.computeAbsoluteTransforms();
+
+    // Stop default GLB animations
+    result.animationGroups.forEach(g => g.stop());
+    console.log("⏹ Default GLB animations stopped");
+
+    // --- Find head bone ---
+    const headBone = skeleton.bones.find(b => b.name === "mixamorig1:Head");
+    if (!headBone) {
+        console.error("❌ Head bone not found!");
+        return scene;
+    }
+    console.log("✅ Head bone found:", headBone.name);
+
+    // --- Apply exaggerated rotation: pitch, yaw, roll ---
+    const pitch = 0.8;   // nod forward/backward (x-axis)
+    const yaw   = 1.5;   // turn left/right (y-axis)
+    const roll  = -0.5;  // tilt sideways (z-axis)
+    headBone.setRotationQuaternion(
+        BABYLON.Quaternion.FromEulerAngles(pitch, yaw, roll),
+        BABYLON.Space.LOCAL
+    );
+    console.log("🔄 Head rotated with pitch:", pitch, "yaw:", yaw, "roll:", roll);
+
+    return scene;
+}
+
+// --- Only call createScene, no global result usage ---
+createScene().then(scene => {
+    engine.runRenderLoop(() => scene.render());
+});
+
+window.addEventListener("resize", () => engine.resize());
+</script>
+</body>
+</html>

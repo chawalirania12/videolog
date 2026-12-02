@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Babylon.js Raise Left Arm with Logs</title>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #111; }
+  canvas { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<script>
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true);
+const scene = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color4(0.07,0.07,0.09,1);
+
+// Camera
+const camera = new BABYLON.ArcRotateCamera("cam", -Math.PI/2, Math.PI/3, 5, new BABYLON.Vector3(0,1,0), scene);
+camera.attachControl(canvas, true);
+
+// Lights
+const hemi = new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0,1,0), scene);
+const dir = new BABYLON.DirectionalLight("dir", new BABYLON.Vector3(-1,-2,-1), scene);
+dir.position = new BABYLON.Vector3(5,10,5);
+
+// Load character
+BABYLON.SceneLoader.ImportMeshAsync("", "./", "HVGirl.glb", scene).then(result => {
+    const rootMesh = result.meshes[0];
+    rootMesh.scaling = new BABYLON.Vector3(0.1,0.1,0.1);
+
+    // Stop any default animations
+    scene.stopAllAnimations();
+
+    const allNodes = result.transformNodes; // TransformNodes include all bones
+    const boneIndex = {};
+    allNodes.forEach(n => boneIndex[n.name] = n);
+
+    console.log("=== All TransformNodes Names ===");
+    console.log(Object.keys(boneIndex));
+
+    // Log attributes of all bones
+    console.log("=== Skeleton Node Attributes ===");
+    Object.values(boneIndex).forEach(node => {
+        console.log(`Node: ${node.name}`);
+        console.log(" Position:", node.position);
+        console.log(" Rotation:", node.rotation);
+        console.log(" RotationQuaternion:", node.rotationQuaternion);
+        console.log(" Scaling:", node.scaling);
+        console.log("-----------------------------");
+    });
+
+    // Example: Raise left arm
+    const leftArm = boneIndex["mixamorig:LeftArm"];
+    if (!leftArm) { console.warn("LeftArm node not found"); return; }
+
+    //leftArm.rotationQuaternion = new BABYLON.Quaternion.RotationAxis(BABYLON.Axis.X, -Math.PI/2);
+
+////////////////////////
+
+// Mediapipe points
+const shoulder = new BABYLON.Vector3(219, 263, -0.36398515);
+const hand     = new BABYLON.Vector3(232, 189, -0.5158796);
+
+// Compute direction vector from shoulder to hand
+const dir = hand.subtract(shoulder).normalize();
+
+// Define a "rest" direction in T-pose (arm pointing along +X in your model)
+const tposeDir = new BABYLON.Vector3(1, 0, 0);
+
+// Compute rotation quaternion to rotate tposeDir to dir
+const axis = BABYLON.Vector3.Cross(tposeDir, dir).normalize();
+const angle = Math.acos(BABYLON.Vector3.Dot(tposeDir, dir));
+
+if (!isNaN(angle) && axis.length() > 0.0001) {
+    leftArm.rotationQuaternion = BABYLON.Quaternion.RotationAxis(axis, angle);
+    console.log("Left arm rotated using Mediapipe data. Dir vector:", dir, "Axis:", axis, "Angle:", angle);
+} else {
+    console.warn("Cannot compute valid rotation (arm may be aligned already)");
+}
+}).catch(console.error);
+
+// ─── Socket.IO ──────────────────────────────
+const socket = io('http://app.taskflow.cloud:5555');
+
+socket.on('connect', ()=>console.log("Connected to backend"));
+socket.on('disconnect', ()=>console.log("Disconnected"));
+
+// Update arms
+socket.on('joint_update', data=>{
+    //if(!skeleton || !data.left_shoulder) return;
+    console.log(data);
+});
+
+
+engine.runRenderLoop(() => scene.render());
+window.addEventListener("resize", () => engine.resize());
+</script>
+</body>
+</html>

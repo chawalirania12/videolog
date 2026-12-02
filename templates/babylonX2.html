@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Babylon.js Mediapipe Skeleton</title>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+<style>
+    body { margin: 0; overflow: hidden; }
+    canvas { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<script>
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true);
+
+// Convert Android pixel coordinates to Babylon 3D world coordinates
+function normalizeLandmark(x, y, z, canvasWidth = 500, canvasHeight = 500, scale = 2) {
+    const nx = (x / canvasWidth) - 0.5;  // center X
+    const ny = (y / canvasHeight) - 0.5; // center Y
+    const nz = z; // depth from Mediapipe
+    return new BABYLON.Vector3(nx * scale, -ny * scale, -nz * scale); // Y-up, flip Z
+}
+
+const createScene = async () => {
+    const scene = new BABYLON.Scene(engine);
+    scene.clearColor = new BABYLON.Color4(0.1,0.1,0.1,1);
+
+    // Camera
+    const camera = new BABYLON.ArcRotateCamera(
+        "cam",
+        Math.PI / 4,
+        Math.PI / 3,
+        5,
+        new BABYLON.Vector3(0, 1, 0),
+        scene
+    );
+    camera.attachControl(canvas, true);
+
+    new BABYLON.HemisphericLight("light", new BABYLON.Vector3(1,1,0), scene);
+
+    // Load Mixamo character
+    const result = await BABYLON.SceneLoader.ImportMeshAsync(
+        "", 
+        "https://www.babylonjs-playground.com/scenes/", 
+        "dummy3.babylon",
+        scene
+    );
+
+    if(!result.skeletons || result.skeletons.length === 0){
+        console.error("No skeleton found!");
+        return scene;
+    }
+
+    const skeleton = result.skeletons[0];
+    result.animationGroups.forEach(g => g.stop());
+    console.log("Skeleton loaded:", skeleton.name);
+
+    // Map Mediapipe joints → Mixamo bones
+    const jointToBoneMap = {
+        head: skeleton.bones.find(b => b.name === "mixamorig:HeadTop_End"),
+
+        left_shoulder: skeleton.bones.find(b => b.name === "mixamorig:LeftShoulder"),
+        right_shoulder: skeleton.bones.find(b => b.name === "mixamorig:RightShoulder"),
+
+        left_elbow: skeleton.bones.find(b => b.name === "mixamorig:LeftArm"),
+        right_elbow: skeleton.bones.find(b => b.name === "mixamorig:RightArm"),
+
+        left_hand: skeleton.bones.find(b => b.name === "mixamorig:LeftHand"),
+        right_hand: skeleton.bones.find(b => b.name === "mixamorig:RightHand"),
+
+        left_hip: skeleton.bones.find(b => b.name === "mixamorig:LeftUpLeg"),
+        right_hip: skeleton.bones.find(b => b.name === "mixamorig:RightUpLeg"),
+
+        left_knee: skeleton.bones.find(b => b.name === "mixamorig:LeftLeg"),
+        right_knee: skeleton.bones.find(b => b.name === "mixamorig:RightLeg"),
+
+        left_foot: skeleton.bones.find(b => b.name === "mixamorig:LeftFoot"),
+        right_foot: skeleton.bones.find(b => b.name === "mixamorig:RightFoot")
+    };
+
+    Object.values(jointToBoneMap).forEach(b => { 
+        if(b) b.rotationQuaternion = BABYLON.Quaternion.Identity(); 
+    });
+
+    const bonePairs = [
+        ["head", "left_shoulder"],
+        ["head", "right_shoulder"],
+        ["left_shoulder", "left_elbow"],
+        ["left_elbow", "left_hand"],
+        ["right_shoulder", "right_elbow"],
+        ["right_elbow", "right_hand"],
+        ["left_hip", "left_knee"],
+        ["left_knee", "left_foot"],
+        ["right_hip", "right_knee"],
+        ["right_knee", "right_foot"]
+    ];
+
+    // Socket.IO connection
+    const socket = io('http://app.taskflow.cloud:5555');
+    socket.on('connect', () => console.log('Connected to server'));
+    socket.on('disconnect', () => console.log('Disconnected'));
+
+    socket.on('update_joints', (data) => {
+        const lerpFactor = 0.4;
+
+        bonePairs.forEach(([parentJoint, childJoint]) => {
+            const parent = jointToBoneMap[parentJoint];
+            const childData = data[childJoint];
+            const parentData = data[parentJoint];
+            if (!parent || !childData || !parentData) return;
+
+            const pVec = normalizeLandmark(parentData.x, parentData.y, parentData.z);
+            const cVec = normalizeLandmark(childData.x, childData.y, childData.z);
+
+            let dir = cVec.subtract(pVec).normalize();
+
+            // Flip legs if necessary
+            if (parentJoint.includes("hip") || parentJoint.includes("knee")) {
+                dir = dir.scale(-1);
+            }
+
+            const targetQuat = BABYLON.Quaternion.FromLookDirectionLH(dir, BABYLON.Vector3.Up());
+
+            // Smooth rotation
+            parent.rotationQuaternion = BABYLON.Quaternion.Slerp(
+                parent.rotationQuaternion || BABYLON.Quaternion.Identity(),
+                targetQuat,
+                lerpFactor
+            );
+        });
+    });
+
+    return scene;
+};
+
+createScene().then(scene => {
+    engine.runRenderLoop(() => scene.render());
+});
+
+window.addEventListener("resize", () => engine.resize());
+</script>
+</body>
+</html>

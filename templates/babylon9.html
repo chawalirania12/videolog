@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8" />
+    <title>Babylon.js Head Keyboard Control – Smooth</title>
+    <script src="https://cdn.babylonjs.com/babylon.js"></script>
+    <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; }
+        #renderCanvas { width: 100%; height: 100%; display: block; }
+    </style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<script>
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true);
+
+async function createScene() {
+    const scene = new BABYLON.Scene(engine);
+    scene.clearColor = new BABYLON.Color4(0.1,0.1,0.1,1);
+
+    // --- Camera setup ---
+    const camera = new BABYLON.ArcRotateCamera("cam", Math.PI/2, Math.PI/2.2, 3, BABYLON.Vector3.Zero(), scene);
+    camera.attachControl(canvas, true);
+
+    // disable keyboard input for camera
+    camera.keysUp = [];
+    camera.keysDown = [];
+    camera.keysLeft = [];
+    camera.keysRight = [];
+
+    new BABYLON.HemisphericLight("light", new BABYLON.Vector3(1,1,0), scene);
+
+    // --- Load GLB ---
+    const result = await BABYLON.SceneLoader.ImportMeshAsync("", "./", "try.glb", scene);
+    if (!result.meshes.length || !result.skeletons.length) {
+        console.error("❌ No meshes or skeletons found!");
+        return scene;
+    }
+
+    const skeleton = result.skeletons[0];
+
+    // bind skeleton to skinned meshes
+    function bindSkeletonDeep(node, skeleton) {
+        if (node instanceof BABYLON.Mesh && node.isVerticesDataPresent("matricesIndices")) {
+            node.skeleton = skeleton;
+        }
+        if (node.getChildren) node.getChildren().forEach(child => bindSkeletonDeep(child, skeleton));
+    }
+    result.meshes.forEach(m => bindSkeletonDeep(m, skeleton));
+
+    skeleton.prepare();
+    skeleton.computeAbsoluteTransforms();
+
+    // stop default GLB animations
+    result.animationGroups.forEach(g => g.stop());
+
+    // --- find head bone ---
+    const headBone = skeleton.bones.find(b => b.name === "mixamorig1:Head");
+    if (!headBone) {
+        console.error("❌ Head bone not found!");
+        return scene;
+    }
+
+    // --- rotation state ---
+    let targetPitch = 0, targetYaw = 0, targetRoll = 0;
+    let pitch = 0, yaw = 0, roll = 0;
+    const step = 0.05;   // key increment
+    const easing = 0.1;  // smooth factor
+
+    // --- keyboard controls ---
+    window.addEventListener("keydown", (evt) => {
+        switch(evt.code) {
+            case "ArrowUp":    targetPitch += step; break;
+            case "ArrowDown":  targetPitch -= step; break;
+            case "ArrowLeft":  targetYaw += step; break;
+            case "ArrowRight": targetYaw -= step; break;
+            case "KeyQ":       targetRoll += step; break;
+            case "KeyE":       targetRoll -= step; break;
+            default: return; // ignore other keys
+        }
+        evt.preventDefault(); // prevent camera from moving
+    });
+
+    // --- update head rotation each frame (smooth) ---
+    scene.onBeforeRenderObservable.add(() => {
+        // lerp towards target rotation
+        pitch += (targetPitch - pitch) * easing;
+        yaw   += (targetYaw   - yaw)   * easing;
+        roll  += (targetRoll  - roll)  * easing;
+
+        headBone.setRotationQuaternion(
+            BABYLON.Quaternion.FromEulerAngles(pitch, yaw, roll),
+            BABYLON.Space.LOCAL
+        );
+    });
+
+    return scene;
+}
+
+createScene().then(scene => {
+    engine.runRenderLoop(() => scene.render());
+});
+
+window.addEventListener("resize", () => engine.resize());
+</script>
+</body>
+</html>

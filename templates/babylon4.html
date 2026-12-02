@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>OpenBot Skeleton Live Animation</title>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.babylonjs.com/loaders/babylon.glTF2FileLoader.js"></script>
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+<style>
+html, body { width:100%; height:100%; margin:0; overflow:hidden; }
+#renderCanvas { width:100%; height:100%; }
+</style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<script>
+window.addEventListener("DOMContentLoaded", () => {
+    const canvas = document.getElementById("renderCanvas");
+    const engine = new BABYLON.Engine(canvas, true);
+    const scene = new BABYLON.Scene(engine);
+
+    const camera = new BABYLON.ArcRotateCamera("cam", Math.PI/2, Math.PI/3, 5, BABYLON.Vector3.Zero(), scene);
+    camera.attachControl(canvas, true);
+    new BABYLON.HemisphericLight("light", new BABYLON.Vector3(0,1,0), scene);
+
+    let skeleton = null;
+
+    const boneMap = {
+        left_upperarm: { bone:"upper_arm.L", start:"left_shoulder", end:"left_elbow" },
+        left_forearm: { bone:"forearm.L", start:"left_elbow", end:"left_hand" },
+        right_upperarm: { bone:"upper_arm.R", start:"right_shoulder", end:"right_elbow" },
+        right_forearm: { bone:"forearm.R", start:"right_elbow", end:"right_hand" },
+        head: { bone:"head", start:"head", end:"head" } // or head→head, since you only have head
+    };
+
+    function setBoneDirection(boneName, startJoint, endJoint, jointsData) {
+        if (!skeleton) return;
+        if (!jointsData[startJoint] || !jointsData[endJoint]) return; // <-- prevent errors
+
+        const boneData = boneMap[boneName];
+        const bone = skeleton.bones.find(b => b.name === boneData.bone);
+        if (!bone) return;
+
+        const start = new BABYLON.Vector3(
+            jointsData[startJoint].x,
+            jointsData[startJoint].y,
+            jointsData[startJoint].z
+        );
+        const end = new BABYLON.Vector3(
+            jointsData[endJoint].x,
+            jointsData[endJoint].y,
+            jointsData[endJoint].z
+        );
+
+        const dir = end.subtract(start).normalize();
+        const up = new BABYLON.Vector3(0,1,0);
+        bone.rotationQuaternion = BABYLON.Quaternion.FromLookDirectionLH(dir, up);
+    }
+
+
+    async function loadRig() {
+        const result = await BABYLON.SceneLoader.ImportMeshAsync(null, "./", "OpenBot.glb", scene);
+        skeleton = result.skeletons[0];
+        console.log("Skeleton loaded:", skeleton.name);
+
+        skeleton.bones.forEach(b => {
+            if (!b.rotationQuaternion) b.rotationQuaternion = BABYLON.Quaternion.Identity();
+            console.log("Bone:", b.name, "→ parent:", b.getParent()?.name);
+        });
+
+        result.animationGroups.forEach(g => g.stop());
+
+        engine.runRenderLoop(() => {
+            scene.render();
+        });
+    }
+
+    loadRig();
+
+    const socket = io("http://app.taskflow.cloud:5555");
+    socket.on("joint_update", (data) => {
+
+        console.log("joint_update", data);
+
+        if (!skeleton) return;
+        for (const k in boneMap) {
+            setBoneDirection(k, boneMap[k].start, boneMap[k].end, data);
+        }
+        skeleton.computeAbsoluteTransforms();
+    });
+
+    window.addEventListener("resize", () => engine.resize());
+});
+</script>
+</body>
+</html>

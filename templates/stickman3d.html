@@ -1,125 +1,138 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>3D Stickman Animation</title>
-    <!-- <script src="https://cdn.socket.io/4.5.0/socket.io.min.js"></script> -->
-    <!-- <script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script> -->
-    <script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
-    <!-- <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/2.3.0/socket.io.js"></script> -->
-    
-    <style>
-        canvas {
-            border: 1px solid black;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Babylon.js Stickman Animation</title>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+<style>
+    body { margin: 0; overflow: hidden; }
+    canvas { width: 100%; height: 100%; display: block; background-color: rgb(230, 230, 255); }
+</style>
 </head>
 <body>
-    <canvas id="stickFigureCanvas" width="500" height="500"></canvas>
-    <script>
-        const canvas = document.getElementById("stickFigureCanvas");
-        const ctx = canvas.getContext("2d");
+<canvas id="renderCanvas"></canvas>
+<script>
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true);
 
-        // Define stick figure with 3D coordinates (x, y, z)
-        const stickFigure = {
-            joints: {
-                head: { x: 250, y: 100, z: 0 },
-                left_shoulder: { x: 225, y: 150, z: 0 },
-                right_shoulder: { x: 275, y: 150, z: 0 },
-                left_elbow: { x: 200, y: 200, z: 0 },
-                right_elbow: { x: 300, y: 200, z: 0 },
-                left_hand: { x: 175, y: 250, z: 0 },
-                right_hand: { x: 325, y: 250, z: 0 },
-                left_hip: { x: 225, y: 250, z: 0 },
-                right_hip: { x: 275, y: 250, z: 0 },
-                left_knee: { x: 225, y: 350, z: 0 },
-                right_knee: { x: 275, y: 350, z: 0 },
-                left_foot: { x: 225, y: 450, z: 0 },
-                right_foot: { x: 275, y: 450, z: 0 }
-            },
-            connections: [
-                ["head", "left_shoulder"],
-                ["head", "right_shoulder"],
-                ["left_shoulder", "right_shoulder"],
-                ["left_shoulder", "left_elbow"],
-                ["left_elbow", "left_hand"],
-                ["right_shoulder", "right_elbow"],
-                ["right_elbow", "right_hand"],
-                ["left_hip", "right_hip"],
-                ["left_shoulder", "left_hip"],
-                ["right_shoulder", "right_hip"],
-                ["left_hip", "left_knee"],
-                ["left_knee", "left_foot"],
-                ["right_hip", "right_knee"],
-                ["right_knee", "right_foot"]
-            ]
-        };
+const createScene = async () => {
+    const scene = new BABYLON.Scene(engine);
 
-        // Function to project 3D points to 2D for rendering
-        function project3D(joint) {
-            const scale = 500 / (500 + joint.z); // Simple projection based on z-depth
-            return {
-                x: joint.x * scale,
-                y: joint.y * scale
-            };
-        }
+    // --- Camera like stickman view ---
+    const camera = new BABYLON.ArcRotateCamera(
+        "cam",
+        Math.PI / 4,  // alpha
+        Math.PI / 3,  // beta
+        5,            // radius
+        new BABYLON.Vector3(0, 1, 0),
+        scene
+    );
+    camera.attachControl(canvas, true);
 
-        function drawStickFigure() {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+    // --- Lighting ---
+    new BABYLON.HemisphericLight("light", new BABYLON.Vector3(1, 1, 0), scene);
 
-            // Draw each connection as a line
-            stickFigure.connections.forEach(([joint1, joint2]) => {
-                const pos1 = project3D(stickFigure.joints[joint1]);
-                const pos2 = project3D(stickFigure.joints[joint2]);
-                ctx.beginPath();
-                ctx.moveTo(pos1.x, pos1.y);
-                ctx.lineTo(pos2.x, pos2.y);
-                ctx.strokeStyle = "black";
-                ctx.lineWidth = 2;
-                ctx.stroke();
-            });
+    // --- Background color ---
+    scene.clearColor = new BABYLON.Color4(0.9, 0.9, 1, 1); // light blue
 
-            // Draw each joint as a small circle
-            Object.values(stickFigure.joints).forEach(joint => {
-                const pos = project3D(joint);
-                ctx.beginPath();
-                ctx.arc(pos.x, pos.y, 5, 0, 2 * Math.PI);
-                ctx.fillStyle = "black";
-                ctx.fill();
-            });
-        }
+    // --- Load dummy3 model ---
+    const result = await BABYLON.SceneLoader.ImportMeshAsync(
+        "",
+        "https://www.babylonjs-playground.com/scenes/",
+        "dummy3.babylon",
+        scene
+    );
 
-        // Initialize the stick figure on page load
-        drawStickFigure();
+    if (!result.skeletons || result.skeletons.length === 0) {
+        console.error("No skeleton found!");
+        return scene;
+    }
 
-        // Establish connection with Socket.IO server
-        // const socket = io('http://192.168.3.96:5555');
-        //const socket = io('http://192.168.1.16:5555');
-        const socket = io('http://app.taskflow.cloud:5555');
+    const skeleton = result.skeletons[0];
+    console.log("Skeleton loaded:", skeleton.name);
+    result.animationGroups.forEach(g => g.stop());
 
-        // Check connection status
-        socket.on('connect', () => {
-            console.log('Connected to server');
-        });
+    // --- Corrected Stickman → Mixamo bone mapping ---
+    const jointToBoneMap = {
+        head: skeleton.bones.find(b => b.name === "mixamorig:HeadTop_End"),
 
-        socket.on('disconnect', () => {
-            console.log('Disconnected from server');
-        });        
+        left_shoulder: skeleton.bones.find(b => b.name === "mixamorig:LeftShoulder"),
+        right_shoulder: skeleton.bones.find(b => b.name === "mixamorig:RightShoulder"),
 
-        // Listen for joint updates from the server
-        socket.on('joint_update', (data) => {
-            console.log('Received joint update:', data);
-            // Update joint positions (including z) based on received data
-            for (const joint in data) {
-                if (stickFigure.joints[joint]) {
-                    stickFigure.joints[joint].x = data[joint].x;
-                    stickFigure.joints[joint].y = data[joint].y;
-                    stickFigure.joints[joint].z = data[joint].z || 0; // Default z to 0 if not provided
-                }
+        left_elbow: skeleton.bones.find(b => b.name === "mixamorig:LeftForeArm"),
+        right_elbow: skeleton.bones.find(b => b.name === "mixamorig:RightForeArm"),
+
+        left_hand: skeleton.bones.find(b => b.name === "mixamorig:LeftHand"),
+        right_hand: skeleton.bones.find(b => b.name === "mixamorig:RightHand"),
+
+        left_hip: skeleton.bones.find(b => b.name === "mixamorig:LeftUpLeg"),
+        right_hip: skeleton.bones.find(b => b.name === "mixamorig:RightUpLeg"),
+
+        left_knee: skeleton.bones.find(b => b.name === "mixamorig:LeftLeg"),
+        right_knee: skeleton.bones.find(b => b.name === "mixamorig:RightLeg"),
+
+        left_foot: skeleton.bones.find(b => b.name === "mixamorig:LeftFoot"),
+        right_foot: skeleton.bones.find(b => b.name === "mixamorig:RightFoot")
+    };
+
+    // Initialize rotation quaternions
+    Object.values(jointToBoneMap).forEach(b => { if (b) b.rotationQuaternion = BABYLON.Quaternion.Identity(); });
+
+    // Parent-child pairs according to stickman connections
+    const bonePairs = [
+        ["head", "left_shoulder"],
+        ["head", "right_shoulder"],
+        ["left_shoulder", "right_shoulder"],
+        ["left_shoulder", "left_elbow"],
+        ["left_elbow", "left_hand"],
+        ["right_shoulder", "right_elbow"],
+        ["right_elbow", "right_hand"],
+        ["left_hip", "right_hip"],
+        ["left_shoulder", "left_hip"],
+        ["right_shoulder", "right_hip"],
+        ["left_hip", "left_knee"],
+        ["left_knee", "left_foot"],
+        ["right_hip", "right_knee"],
+        ["right_knee", "right_foot"]
+    ];
+
+    // --- Socket.IO connection ---
+    const socket = io('http://app.taskflow.cloud:5555');
+    socket.on('connect', () => console.log('Connected to server'));
+    socket.on('disconnect', () => console.log('Disconnected'));
+
+    socket.on('joint_update', (data) => {
+    console.log(data);
+        bonePairs.forEach(([parentJoint, childJoint]) => {
+            const parent = jointToBoneMap[parentJoint];
+            const childData = data[childJoint] || data[parentJoint];
+            if (!parent || !childData) return;
+
+            const pVec = new BABYLON.Vector3(data[parentJoint].x, data[parentJoint].y, data[parentJoint].z);
+            const cVec = new BABYLON.Vector3(childData.x, childData.y, childData.z);
+
+            let dir = cVec.subtract(pVec).normalize();
+
+            // Optional: flip legs if needed to match rest pose
+            if (parentJoint.includes("hip") || parentJoint.includes("knee")) {
+                dir = dir.scale(-1);
             }
-            drawStickFigure(); // Redraw stick figure after updating joint positions
+
+            parent.rotationQuaternion = BABYLON.Quaternion.FromLookDirectionLH(dir, BABYLON.Vector3.Up());
         });
-    </script>
+    });
+
+    return scene;
+};
+
+createScene().then(scene => {
+    engine.runRenderLoop(() => scene.render());
+});
+
+window.addEventListener("resize", () => engine.resize());
+</script>
 </body>
 </html>

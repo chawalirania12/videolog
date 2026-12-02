@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Babylon.js Stickman Mapping</title>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+<style>
+    body { margin: 0; overflow: hidden; }
+    canvas { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<script>
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true);
+
+const createScene = async () => {
+    const scene = new BABYLON.Scene(engine);
+
+    // 3/4 top-down camera
+    const camera = new BABYLON.ArcRotateCamera(
+        "cam",
+        Math.PI / 4,
+        Math.PI / 3,
+        5,
+        new BABYLON.Vector3(0, 1, 0),
+        scene
+    );
+    camera.attachControl(canvas, true);
+
+    new BABYLON.HemisphericLight("light", new BABYLON.Vector3(1,1,0), scene);
+
+    // Load the dummy character
+    const result = await BABYLON.SceneLoader.ImportMeshAsync(
+        "",
+        "https://www.babylonjs-playground.com/scenes/",
+        "dummy3.babylon",
+        scene
+    );
+
+    if(!result.skeletons || result.skeletons.length === 0){
+        console.error("No skeleton found!");
+        return scene;
+    }
+
+    const skeleton = result.skeletons[0];
+    console.log("Skeleton loaded:", skeleton.name);
+    result.animationGroups.forEach(g => g.stop());
+
+    // --- Correct Stickman Mapping ---
+    const jointToBoneMap = {
+        head: skeleton.bones.find(b => b.name === "mixamorig:HeadTop_End"),
+
+        left_shoulder: skeleton.bones.find(b => b.name === "mixamorig:LeftShoulder"),
+        right_shoulder: skeleton.bones.find(b => b.name === "mixamorig:RightShoulder"),
+
+        left_elbow: skeleton.bones.find(b => b.name === "mixamorig:LeftForeArm"),
+        right_elbow: skeleton.bones.find(b => b.name === "mixamorig:RightForeArm"),
+
+        left_hand: skeleton.bones.find(b => b.name === "mixamorig:LeftHand"),
+        right_hand: skeleton.bones.find(b => b.name === "mixamorig:RightHand"),
+
+        left_hip: skeleton.bones.find(b => b.name === "mixamorig:LeftUpLeg"),
+        right_hip: skeleton.bones.find(b => b.name === "mixamorig:RightUpLeg"),
+
+        left_knee: skeleton.bones.find(b => b.name === "mixamorig:LeftLeg"),
+        right_knee: skeleton.bones.find(b => b.name === "mixamorig:RightLeg"),
+
+        left_foot: skeleton.bones.find(b => b.name === "mixamorig:LeftFoot"),
+        right_foot: skeleton.bones.find(b => b.name === "mixamorig:RightFoot")
+    };
+
+    // Initialize rotation quaternions
+    Object.values(jointToBoneMap).forEach(b => { if(b) b.rotationQuaternion = BABYLON.Quaternion.Identity(); });
+
+    // Connections according to stickman
+    const bonePairs = [
+        ["head", "left_shoulder"],
+        ["head", "right_shoulder"],
+        ["left_shoulder", "right_shoulder"],
+        ["left_shoulder", "left_elbow"],
+        ["left_elbow", "left_hand"],
+        ["right_shoulder", "right_elbow"],
+        ["right_elbow", "right_hand"],
+        ["left_hip", "right_hip"],
+        ["left_shoulder", "left_hip"],
+        ["right_shoulder", "right_hip"],
+        ["left_hip", "left_knee"],
+        ["left_knee", "left_foot"],
+        ["right_hip", "right_knee"],
+        ["right_knee", "right_foot"]
+    ];
+
+    // Socket.IO connection
+    const socket = io('http://app.taskflow.cloud:5555');
+    socket.on('connect', () => console.log('Connected to server'));
+    socket.on('disconnect', () => console.log('Disconnected'));
+
+    socket.on('joint_update', (data) => {
+        bonePairs.forEach(([parentJoint, childJoint]) => {
+            const parent = jointToBoneMap[parentJoint];
+            if(!parent) return;
+
+            const childData = data[childJoint] || data[parentJoint];
+            if(!data[parentJoint] || !childData) return;
+
+            const pVec = new BABYLON.Vector3(data[parentJoint].x, data[parentJoint].y, data[parentJoint].z);
+            const cVec = new BABYLON.Vector3(childData.x, childData.y, childData.z);
+
+            let dir = cVec.subtract(pVec).normalize();
+
+            // Flip legs to match rest pose if needed
+            if(parentJoint.includes("hip") || parentJoint.includes("knee")){
+                dir = dir.scale(-1);
+            }
+
+            parent.rotationQuaternion = BABYLON.Quaternion.FromLookDirectionLH(dir, BABYLON.Vector3.Up());
+        });
+    });
+
+    return scene;
+};
+
+createScene().then(scene => {
+    engine.runRenderLoop(() => scene.render());
+});
+
+window.addEventListener("resize", () => engine.resize());
+</script>
+</body>
+</html>

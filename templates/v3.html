@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Babylon 3D Stickman Upper Left</title>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+<style>
+    html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+    }
+    canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+    }
+</style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<script>
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true);
+const scene = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color4(0.95,0.95,0.95,1);
+
+// Camera
+const camera = new BABYLON.ArcRotateCamera("cam", -Math.PI/2, Math.PI/2.5, 5, new BABYLON.Vector3(0,1,0), scene);
+camera.attachControl(canvas, true);
+
+// Light
+new BABYLON.HemisphericLight("light", new BABYLON.Vector3(0,1,0), scene);
+
+// --- Stickman joints and bones ---
+const jointNames = [
+    "head", "left_shoulder", "right_shoulder",
+    "left_elbow", "right_elbow",
+    "left_hand", "right_hand",
+    "left_hip", "right_hip",
+    "left_knee", "right_knee",
+    "left_foot", "right_foot"
+];
+
+const connections = [
+    ["head", "left_shoulder"],
+    ["head", "right_shoulder"],
+    ["left_shoulder", "right_shoulder"],
+    ["left_shoulder", "left_elbow"],
+    ["left_elbow", "left_hand"],
+    ["right_shoulder", "right_elbow"],
+    ["right_elbow", "right_hand"],
+    ["left_hip", "right_hip"],
+    ["left_shoulder", "left_hip"],
+    ["right_shoulder", "right_hip"],
+    ["left_hip", "left_knee"],
+    ["left_knee", "left_foot"],
+    ["right_hip", "right_knee"],
+    ["right_knee", "right_foot"]
+];
+
+// Create joint spheres
+const joints = {};
+jointNames.forEach(name => {
+    const sphere = BABYLON.MeshBuilder.CreateSphere(name, {diameter:0.05}, scene);
+    const mat = new BABYLON.StandardMaterial(name+"_mat", scene);
+    mat.diffuseColor = new BABYLON.Color3(0,0,0);
+    sphere.material = mat;
+    joints[name] = sphere;
+});
+
+// Create bones (lines) once
+const bones = {};
+connections.forEach(([j1,j2]) => {
+    const points = [joints[j1].position.clone(), joints[j2].position.clone()];
+    const line = BABYLON.MeshBuilder.CreateLines(j1+"_"+j2, {points}, scene);
+    line.color = new BABYLON.Color3(0,0,0);
+    bones[j1+"_"+j2] = line;
+});
+
+// --- Helper: convert pixel coordinates to world coordinates ---
+function toWorld(x, y, z, canvasSize=500, scale=2){
+    const nx = (x / canvasSize) * scale; // positive X
+    const ny = -(y / canvasSize) * scale; // flip Y
+    const nz = -z * scale; // flip Z
+    return new BABYLON.Vector3(nx, ny, nz);
+}
+
+// Offset to place stickman at upper-left
+const screenOffset = new BABYLON.Vector3(-1, 1, 0); // adjust as needed
+
+// --- Update stickman joints and lines ---
+function updateStickman(data){
+    // Update joint positions
+    for(const joint in data){
+        if(joints[joint]){
+            const pos = toWorld(data[joint].x, data[joint].y, data[joint].z || 0).add(screenOffset);
+            joints[joint].position.copyFrom(pos);
+        }
+    }
+
+    // Update lines
+    connections.forEach(([j1,j2]) => {
+        const line = bones[j1+"_"+j2];
+        if(line){
+            line = BABYLON.MeshBuilder.CreateLines(null, {points:[joints[j1].position, joints[j2].position], instance: line});
+        }
+    });
+}
+
+// --- Socket.IO ---
+const socket = io('http://app.taskflow.cloud:5555');
+socket.on('connect', ()=>console.log('Connected'));
+socket.on('disconnect', ()=>console.log('Disconnected'));
+socket.on('joint_update', data => updateStickman(data));
+
+// --- Render loop ---
+engine.runRenderLoop(()=>scene.render());
+window.addEventListener('resize', ()=>engine.resize());
+</script>
+</body>
+</html>

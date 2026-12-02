@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Babylon.js Rig + Socket.IO Live</title>
+
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.babylonjs.com/loaders/babylon.glTF2FileLoader.js"></script>
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+
+<style>
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+  #renderCanvas { width: 100%; height: 100%; touch-action: none; }
+</style>
+</head>
+
+<body>
+<canvas id="renderCanvas"></canvas>
+
+<script>
+window.addEventListener("DOMContentLoaded", () => {
+
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true);
+const scene = new BABYLON.Scene(engine);
+
+const camera = new BABYLON.ArcRotateCamera("cam", Math.PI/2, Math.PI/3, 5, BABYLON.Vector3.Zero(), scene);
+camera.attachControl(canvas, true);
+new BABYLON.HemisphericLight("light", new BABYLON.Vector3(0, 1, 0), scene);
+
+let skeleton = null;
+let targetBone = null;
+
+async function loadRig() {
+    const result = await BABYLON.SceneLoader.ImportMeshAsync(null, "./", "rig.glb", scene);
+
+    // LOG SKELETONS AND MESH CONNECTIONS
+    console.log("Skeletons found:", result.skeletons.length);
+    result.meshes.forEach(m => console.log("Mesh", m.name, "→ skeleton:", m.skeleton?.name));
+
+    skeleton = result.skeletons[0];
+    console.log("Using skeleton:", skeleton.name);
+
+    // Stop default animation
+    result.animationGroups.forEach(g => g.stop());
+
+    // Pick a bone we KNOW exists
+    targetBone = skeleton.bones.find(b => b.name === "RightHand_023");
+    console.log("Target bone:", targetBone);
+
+    // Force all bones to quaternion mode
+    skeleton.bones.forEach(b => {
+        b.rotationQuaternion = BABYLON.Quaternion.Identity();
+    });
+
+    engine.runRenderLoop(() => {
+        // 🔥 TEST ROTATION: This MUST move the hand slowly
+        if (targetBone) {
+            targetBone.setRotationQuaternion(
+                BABYLON.Quaternion.FromEulerAngles(0, 0, performance.now() * 0.001)
+            );
+        }
+
+        skeleton.computeAbsoluteTransforms();
+
+        scene.render();
+    });
+}
+
+loadRig();
+
+window.addEventListener("resize", () => engine.resize());
+
+});
+</script>
+
+
+</body>
+</html>

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8" />
+    <title>Babylon.js Bone Inspector – FIXED</title>
+    <script src="https://cdn.babylonjs.com/babylon.js"></script>
+    <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+
+    <style>
+        body { margin: 0; overflow: hidden; }
+        #renderCanvas { width: 100%; height: 100%; display: block; }
+    </style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true);
+
+const createScene = async function () {
+    const scene = new BABYLON.Scene(engine);
+    scene.clearColor = new BABYLON.Color4(0.1,0.1,0.1,1);
+
+    const camera = new BABYLON.ArcRotateCamera("cam",
+        Math.PI/2, Math.PI/2.2, 3,
+        BABYLON.Vector3.Zero(), scene);
+    camera.attachControl(canvas, true);
+
+    new BABYLON.HemisphericLight("light", new BABYLON.Vector3(1,1,0), scene);
+
+    const result = await BABYLON.SceneLoader.ImportMeshAsync("", "./", "nathan.glb", scene);
+
+    if (result.meshes.length === 0) {
+        console.error("❌ no meshes in GLB");
+        return scene;
+    }
+
+    const mesh = result.meshes[0];
+    const skeleton = result.skeletons[0];
+
+    if (!skeleton) {
+        console.error("❌ model has NO skeleton");
+        return scene;
+    }
+
+    // --- CRITICAL FIX ---
+    // Manually bind the skeleton to every mesh
+    result.meshes.forEach(m => {
+        if (m && m.isVerticesDataPresent("matricesIndices")) {
+            m.skeleton = skeleton;
+        }
+    });
+
+    // Force Babylon to prepare skeleton buffers
+    skeleton.prepare();
+    skeleton.computeAbsoluteTransforms();
+
+    // Stop default GLB animations
+    result.animationGroups.forEach(g => g.stop());
+
+    const bones = skeleton.bones.slice(1);
+    let currentIndex = 0;
+    let activeBone = bones[0];
+
+    setInterval(() => {
+        if (activeBone) activeBone.setRotationQuaternion(BABYLON.Quaternion.Identity());
+
+        activeBone = bones[currentIndex];
+        console.warn("➡️ Active bone:", activeBone.name);
+
+        currentIndex = (currentIndex + 1) % bones.length;
+    }, 2000);
+
+    scene.onBeforeRenderObservable.add(() => {
+        if (!activeBone) return;
+
+        const t = performance.now() / 1000;
+        const angle = Math.sin(t * 6) * 0.5;
+
+        activeBone.setRotationQuaternion(
+            BABYLON.Quaternion.FromEulerAngles(0, 0, angle),
+            BABYLON.Space.LOCAL
+        );
+    });
+
+    return scene;
+};
+
+createScene().then(scene => {
+    engine.runRenderLoop(() => scene.render());
+});
+
+window.addEventListener("resize", () => engine.resize());
+</script>
+</body>
+</html>

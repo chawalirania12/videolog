@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>OpenBot Live IK Animation</title>
+
+<!-- Babylon.js -->
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.babylonjs.com/loaders/babylon.glTF2FileLoader.js"></script>
+
+<!-- Socket.IO -->
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+
+<style>
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+#renderCanvas { width: 100%; height: 100%; touch-action: none; }
+</style>
+</head>
+
+<body>
+<canvas id="renderCanvas"></canvas>
+
+<script>
+window.addEventListener("DOMContentLoaded", async () => {
+    const canvas = document.getElementById("renderCanvas");
+    const engine = new BABYLON.Engine(canvas, true);
+    const scene = new BABYLON.Scene(engine);
+    scene.clearColor = new BABYLON.Color3(0.2,0.2,0.2);
+
+    // Camera & light
+    const camera = new BABYLON.ArcRotateCamera("cam", Math.PI/2, Math.PI/3, 5, BABYLON.Vector3.Zero(), scene);
+    camera.attachControl(canvas, true);
+    new BABYLON.HemisphericLight("light", new BABYLON.Vector3(0,1,0), scene);
+
+    // Load the rig
+    const result = await BABYLON.SceneLoader.ImportMeshAsync(null, "./", "OpenBot.glb", scene);
+    const skeleton = result.skeletons[0];
+    console.log("Skeleton loaded:", skeleton.name);
+
+    // Stop default animations
+    result.animationGroups.forEach(g => g.stop());
+
+    // --- IK target nodes mapping ---
+    const ikMap = {
+        left_hand: "c.hand_ik.L",
+        right_hand: "c.hand_ik.R",
+        left_foot: "c.foot_ik.L",
+        right_foot: "c.foot_ik.R",
+        head: "MCH-eyes_parent",
+        left_elbow: "MCH-hand_ik_target.L", // optional intermediate control
+        right_elbow: "MCH-hand_ik_target.R"
+    };
+
+    // Retrieve Babylon nodes for IK targets
+    const ikNodes = {};
+    for (const joint in ikMap) {
+        const node = scene.getNodeByName(ikMap[joint]);
+        if (node) ikNodes[joint] = node;
+        else console.warn("IK node not found:", ikMap[joint]);
+    }
+
+    // Socket.IO
+    const socket = io("http://app.taskflow.cloud:5555");
+    socket.on("connect", () => console.log("Connected to server"));
+    socket.on("disconnect", () => console.log("Disconnected"));
+
+    // Update IK targets on joint data
+    socket.on("joint_update", (data) => {
+        console.log("data", data);
+        if (!ikNodes) return;
+
+        const SCALE = 0.01; // adjust to your rig size
+
+        for (const joint in data) {
+            const node = ikNodes[joint];
+            if (!node) continue;
+
+            const j = data[joint];
+            // Map incoming x,y,z to Babylon coordinate system
+            node.position = new BABYLON.Vector3(
+                (j.x - 200) * SCALE,
+                (j.y - 200) * SCALE,
+                j.z * SCALE
+            );
+        }
+    });
+
+    // Render loop
+    engine.runRenderLoop(() => scene.render());
+    window.addEventListener("resize", () => engine.resize());
+});
+</script>
+</body>
+</html>

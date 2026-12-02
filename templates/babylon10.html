@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8" />
+    <title>Babylon.js Bone Test</title>
+    <script src="https://cdn.babylonjs.com/babylon.js"></script>
+    <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+</head>
+<body>
+<canvas id="renderCanvas" style="width:100%; height:100%;"></canvas>
+
+<script>
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true);
+
+const createScene = async () => {
+    const scene = new BABYLON.Scene(engine);
+
+    // Camera & light
+    const camera = new BABYLON.ArcRotateCamera("cam", Math.PI/2, Math.PI/2.2, 3, BABYLON.Vector3.Zero(), scene);
+    camera.attachControl(canvas, true);
+    camera.keysUp = [];
+    camera.keysDown = [];
+    camera.keysLeft = [];
+    camera.keysRight = [];
+
+    new BABYLON.HemisphericLight("light", new BABYLON.Vector3(1,1,0), scene);
+
+    // Load CesiumMan
+    const result = await BABYLON.SceneLoader.ImportMeshAsync("", "./", "CesiumMan.glb", scene);
+
+    const skeleton = result.skeletons[0];
+    result.animationGroups.forEach(g => g.stop());
+
+    // Pick neck joint as "head"
+    const headBone = skeleton.bones.find(b => b.name === "Skeleton_neck_joint_2");
+    headBone.rotationQuaternion = BABYLON.Quaternion.Identity();
+
+    console.log("Use arrow keys to move the neck joint!");
+
+    // Track rotation angles
+    let rotX = 0;
+    let rotY = 0;
+
+    window.addEventListener("keydown", (evt) => {
+        const step = 0.1;
+        console.log("Key pressed:", evt.key);
+
+        switch(evt.key){
+            case "ArrowUp": rotX -= step; break;
+            case "ArrowDown": rotX += step; break;
+            case "ArrowLeft": rotY += step; break;
+            case "ArrowRight": rotY -= step; break;
+        }
+
+        // Apply rotation
+        headBone.rotationQuaternion = BABYLON.Quaternion.FromEulerAngles(rotX, rotY, 0);
+    });
+
+    return scene;
+};
+
+createScene().then(scene => {
+    engine.runRenderLoop(() => scene.render());
+});
+
+window.addEventListener("resize", () => engine.resize());
+</script>
+</body>
+</html>

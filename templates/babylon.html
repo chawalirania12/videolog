@@ -2,78 +2,317 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Babylon.js Rig + Socket.IO</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PoseTrainer 3D</title>
+
 <script src="https://cdn.babylonjs.com/babylon.js"></script>
-<script src="https://cdn.babylonjs.com/loaders/babylon.glTF2FileLoader.js"></script>
+<script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
 <script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+
 <style>
-  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
-  #renderCanvas { width: 100%; height: 100%; touch-action: none; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:100%; height:100%; background:#0d0d0f; overflow:hidden; }
+  canvas { width:100%; height:100%; display:block; }
+
+  #ui {
+    position: fixed;
+    top: 12px; left: 12px;
+    color: #eee;
+    font-family: 'Segoe UI', sans-serif;
+    font-size: 13px;
+    background: rgba(0,0,0,0.55);
+    padding: 10px 16px;
+    border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.08);
+    min-width: 200px;
+  }
+  #ui h3 { font-size:15px; margin-bottom:8px; color:#7cf; }
+  .dot {
+    display:inline-block; width:9px; height:9px;
+    border-radius:50%; margin-right:6px;
+    background:#555;
+    transition: background 0.3s;
+  }
+  .dot.on  { background:#3f6; box-shadow:0 0 6px #3f6; }
+  .dot.off { background:#f44; }
+  #fps-counter { color:#aaa; font-size:11px; margin-top:6px; }
 </style>
 </head>
 <body>
 
 <canvas id="renderCanvas"></canvas>
 
+<div id="ui">
+  <h3>🏃 PoseTrainer 3D</h3>
+  <div>
+    <span class="dot" id="ws-dot"></span>
+    <span id="ws-status">Connexion...</span>
+  </div>
+  <div>
+    <span class="dot" id="pose-dot"></span>
+    <span id="pose-status">En attente du squelette...</span>
+  </div>
+  <div id="fps-counter">Joints reçus: 0</div>
+</div>
+
 <script>
+// ═══════════════════════════════════════════════════════
+//  BABYLON SCENE SETUP
+// ═══════════════════════════════════════════════════════
 const canvas = document.getElementById("renderCanvas");
-const engine = new BABYLON.Engine(canvas, true);
-let skeleton = null;
-let model = null;
+const engine = new BABYLON.Engine(canvas, true, { preserveDrawingBuffer: true });
+const scene  = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color4(0.05, 0.05, 0.08, 1);
 
-const scene = new BABYLON.Scene(engine);
-scene.clearColor = new BABYLON.Color3(0.2, 0.2, 0.2);
-
-// Camera
-const camera = new BABYLON.ArcRotateCamera("cam", Math.PI/2, Math.PI/3, 5, BABYLON.Vector3.Zero(), scene);
+// Caméra orbitale
+const camera = new BABYLON.ArcRotateCamera("cam",
+    -Math.PI / 2, Math.PI / 3.5, 6,
+    new BABYLON.Vector3(0, 0.5, 0), scene);
+camera.lowerRadiusLimit  = 2;
+camera.upperRadiusLimit  = 15;
 camera.attachControl(canvas, true);
 
-// Light
-const light = new BABYLON.HemisphericLight("light", new BABYLON.Vector3(0, 1, 0), scene);
+// Lumières
+const hemi = new BABYLON.HemisphericLight("h", new BABYLON.Vector3(0,1,0), scene);
+hemi.intensity = 0.7;
+const dir = new BABYLON.DirectionalLight("d", new BABYLON.Vector3(-1,-2,-1), scene);
+dir.position  = new BABYLON.Vector3(5,10,5);
+dir.intensity = 0.8;
 
-// Load GLB rig
-BABYLON.SceneLoader.ImportMesh(
-  null,
-  "./",            // folder where rig.glb is located
-  "rig.glb",       // filename
-  scene,
-  function(meshes, particleSystems, skeletons) {
-      model = meshes[0];
-      if (skeletons.length > 0) {
-          skeleton = skeletons[0];
-          console.log("Skeleton loaded:", skeleton);
-      }
-      engine.runRenderLoop(() => scene.render());
-  }
-);
+// Sol
+const ground = BABYLON.MeshBuilder.CreateGround("ground",
+    { width: 6, height: 6 }, scene);
+const gMat = new BABYLON.StandardMaterial("gm", scene);
+gMat.diffuseColor  = new BABYLON.Color3(0.15, 0.15, 0.18);
+gMat.specularColor = new BABYLON.Color3(0, 0, 0);
+ground.material = gMat;
+ground.position.y = -1.5;
 
-// --- Socket.IO ---
-const socket = io('http://app.taskflow.cloud:5555');
+// Grille
+const grid = BABYLON.MeshBuilder.CreateGround("grid",
+    { width: 6, height: 6, subdivisions: 12 }, scene);
+const gridMat = new BABYLON.StandardMaterial("gridMat", scene);
+gridMat.wireframe = true;
+gridMat.diffuseColor = new BABYLON.Color3(0.2, 0.25, 0.35);
+grid.material = gridMat;
+grid.position.y = -1.49;
 
-socket.on('connect', () => console.log('Connected'));
-socket.on('disconnect', () => console.log('Disconnected'));
+// ═══════════════════════════════════════════════════════
+//  MATERIALS
+// ═══════════════════════════════════════════════════════
+function makeMat(name, hex) {
+    const m = new BABYLON.StandardMaterial(name, scene);
+    m.diffuseColor  = BABYLON.Color3.FromHexString(hex);
+    m.specularColor = new BABYLON.Color3(0.3, 0.3, 0.3);
+    m.emissiveColor = BABYLON.Color3.FromHexString(hex).scale(0.15);
+    return m;
+}
 
-socket.on('joint_update', (data) => {
-    if (!skeleton) return;
+const MAT = {
+    head:   makeMat("mHead",  "#4FC3F7"),
+    torso:  makeMat("mTorso", "#7986CB"),
+    arm:    makeMat("mArm",   "#81C784"),
+    leg:    makeMat("mLeg",   "#FFB74D"),
+    joint:  makeMat("mJoint", "#F5F5F5"),
+};
 
-    // Example: update bones by name
-    // data should be { "LeftArm": {x: ..., y: ..., z: ...}, ... }
-    for (const boneName in data) {
-        const bone = skeleton.bones.find(b => b.name === boneName);
-        if (bone) {
-            // Apply rotation (example: data.x/y/z in radians)
-            bone.rotation = new BABYLON.Vector3(
-                data[boneName].x || 0,
-                data[boneName].y || 0,
-                data[boneName].z || 0
-            );
-        }
-    }
+// ═══════════════════════════════════════════════════════
+//  SQUELETTE : JOINTS (sphères) + OS (cylindres)
+// ═══════════════════════════════════════════════════════
+
+// Noms des joints attendus (même que le serveur)
+const JOINT_NAMES = [
+    "head",
+    "left_shoulder",  "right_shoulder",
+    "left_elbow",     "right_elbow",
+    "left_hand",      "right_hand",
+    "left_hip",       "right_hip",
+    "left_knee",      "right_knee",
+    "left_foot",      "right_foot",
+];
+
+// Connexions os : [jointA, jointB, matériau]
+const BONES_DEF = [
+    // Tête / cou
+    ["head",           "left_shoulder",  "torso"],
+    ["head",           "right_shoulder", "torso"],
+    // Torse
+    ["left_shoulder",  "right_shoulder", "torso"],
+    ["left_shoulder",  "left_hip",       "torso"],
+    ["right_shoulder", "right_hip",      "torso"],
+    ["left_hip",       "right_hip",      "torso"],
+    // Bras gauche
+    ["left_shoulder",  "left_elbow",     "arm"],
+    ["left_elbow",     "left_hand",      "arm"],
+    // Bras droit
+    ["right_shoulder", "right_elbow",    "arm"],
+    ["right_elbow",    "right_hand",     "arm"],
+    // Jambe gauche
+    ["left_hip",       "left_knee",      "leg"],
+    ["left_knee",      "left_foot",      "leg"],
+    // Jambe droite
+    ["right_hip",      "right_knee",     "leg"],
+    ["right_knee",     "right_foot",     "leg"],
+];
+
+// Création des sphères (joints)
+const jointMeshes = {};
+JOINT_NAMES.forEach(name => {
+    const r = name === "head" ? 0.08 : 0.05;
+    const s = BABYLON.MeshBuilder.CreateSphere(name, { diameter: r*2 }, scene);
+    s.material = name === "head" ? MAT.head : MAT.joint;
+    s.position = new BABYLON.Vector3(0, 0, 0);  // sera mis à jour
+    jointMeshes[name] = s;
 });
 
-// --- Resize ---
+// Création des cylindres (os)
+const boneMeshes = {};
+BONES_DEF.forEach(([a, b, matKey], i) => {
+    const cyl = BABYLON.MeshBuilder.CreateCylinder(`bone_${i}`, {
+        height: 1, diameter: 0.03, tessellation: 8
+    }, scene);
+    cyl.material = MAT[matKey];
+    boneMeshes[`${a}-${b}`] = cyl;
+});
+
+// ═══════════════════════════════════════════════════════
+//  MISE À JOUR DU SQUELETTE
+// ═══════════════════════════════════════════════════════
+
+// Lissage côté client (en plus du lissage Python)
+const clientSmooth = {};
+const ALPHA = 0.35;   // 0 = instantané, 1 = figé
+
+function lerpVec3(prev, next, alpha) {
+    return new BABYLON.Vector3(
+        prev.x + (next.x - prev.x) * alpha,
+        prev.y + (next.y - prev.y) * alpha,
+        prev.z + (next.z - prev.z) * alpha,
+    );
+}
+
+function updateSkeleton(data) {
+    // ── 1. Mettre à jour les positions des joints ──
+    JOINT_NAMES.forEach(name => {
+        if (!data[name]) return;
+        const raw = new BABYLON.Vector3(
+            data[name].x,
+            data[name].y,
+            data[name].z,
+        );
+
+        if (!clientSmooth[name]) {
+            clientSmooth[name] = raw.clone();
+        }
+
+        const smoothed = lerpVec3(clientSmooth[name], raw, ALPHA);
+        clientSmooth[name] = smoothed;
+        jointMeshes[name].position = smoothed;
+    });
+
+    // ── 2. Mettre à jour les os (position + rotation) ──
+    BONES_DEF.forEach(([a, b]) => {
+        const meshA = jointMeshes[a];
+        const meshB = jointMeshes[b];
+        const bone  = boneMeshes[`${a}-${b}`];
+        if (!bone || !meshA || !meshB) return;
+
+        const posA = meshA.position;
+        const posB = meshB.position;
+
+        // Centre de l'os
+        bone.position = BABYLON.Vector3.Center(posA, posB);
+
+        // Longueur
+        const dist = BABYLON.Vector3.Distance(posA, posB);
+        bone.scaling.y = dist;
+
+        // Rotation : aligner l'axe Y du cylindre sur (posB - posA)
+        const dir = posB.subtract(posA).normalize();
+        const up  = new BABYLON.Vector3(0, 1, 0);
+
+        const axis  = BABYLON.Vector3.Cross(up, dir);
+        const axLen = axis.length();
+
+        if (axLen > 0.001) {
+            axis.normalizeInPlace();
+            const angle = Math.acos(
+                Math.min(Math.max(BABYLON.Vector3.Dot(up, dir), -1), 1)
+            );
+            bone.rotationQuaternion = BABYLON.Quaternion.RotationAxis(axis, angle);
+        } else {
+            // Parallèle ou anti-parallèle
+            if (dir.y < 0) {
+                bone.rotationQuaternion = BABYLON.Quaternion.RotationAxis(
+                    new BABYLON.Vector3(1,0,0), Math.PI
+                );
+            } else {
+                bone.rotationQuaternion = BABYLON.Quaternion.Identity();
+            }
+        }
+    });
+}
+
+// ═══════════════════════════════════════════════════════
+//  SOCKET.IO
+// ═══════════════════════════════════════════════════════
+const socket = io('http://app.taskflow.cloud:5555', {
+    transports: ['websocket'],
+    reconnectionAttempts: 20,
+});
+
+const wsDot     = document.getElementById('ws-dot');
+const wsStatus  = document.getElementById('ws-status');
+const poseDot   = document.getElementById('pose-dot');
+const poseStatus= document.getElementById('pose-status');
+const fpsCounter= document.getElementById('fps-counter');
+
+let pktCount = 0;
+let lastPktTime = Date.now();
+
+socket.on('connect', () => {
+    wsDot.className   = 'dot on';
+    wsStatus.textContent = '🟢 Connecté';
+});
+
+socket.on('disconnect', () => {
+    wsDot.className   = 'dot off';
+    wsStatus.textContent = '🔴 Déconnecté';
+    poseDot.className = 'dot';
+    poseStatus.textContent = 'En attente...';
+});
+
+socket.on('joint_update', (data) => {
+    if (!data) return;
+
+    // Update squelette
+    updateSkeleton(data);
+
+    // UI
+    poseDot.className = 'dot on';
+    poseStatus.textContent = '🟢 Squelette actif';
+
+    pktCount++;
+    const now = Date.now();
+    if (now - lastPktTime >= 1000) {
+        fpsCounter.textContent = `Updates/s : ${pktCount}`;
+        pktCount    = 0;
+        lastPktTime = now;
+    }
+
+    // Reset "squelette perdu" après 1.5s sans data
+    clearTimeout(window._poseTimeout);
+    window._poseTimeout = setTimeout(() => {
+        poseDot.className = 'dot off';
+        poseStatus.textContent = '🟡 Squelette perdu';
+    }, 1500);
+});
+
+// ═══════════════════════════════════════════════════════
+//  RENDER LOOP
+// ═══════════════════════════════════════════════════════
+engine.runRenderLoop(() => scene.render());
 window.addEventListener("resize", () => engine.resize());
 </script>
-
 </body>
 </html>

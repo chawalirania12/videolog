@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Babylon.js Arm Tracking</title>
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+<style>
+html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#111; }
+canvas { width:100%; height:100%; display:block; }
+</style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<script>
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas,true);
+const scene = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color4(0.07,0.07,0.09,1);
+
+// Camera
+const camera = new BABYLON.ArcRotateCamera("cam",-Math.PI/2,Math.PI/3,5,new BABYLON.Vector3(0,1,0),scene);
+camera.attachControl(canvas,true);
+
+// Lights
+new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0,1,0), scene);
+const dir = new BABYLON.DirectionalLight("dir", new BABYLON.Vector3(-1,-2,-1), scene);
+dir.position = new BABYLON.Vector3(5,10,5);
+
+// Ground
+const ground = BABYLON.MeshBuilder.CreateGround("ground",{width:10,height:10},scene);
+ground.material = new BABYLON.StandardMaterial("gmat",scene);
+ground.material.diffuseColor.set(0.15,0.15,0.18);
+
+// ─── Load Character ──────────────────────────────
+let skeleton = null;
+let boneIndex = {};
+let rootMesh = null;
+
+BABYLON.SceneLoader.ImportMeshAsync("", "./", "HVGirl.glb", scene).then(result=>{
+    rootMesh = result.meshes[0];
+    rootMesh.scaling.set(0.1,0.1,0.1);
+    rootMesh.position.set(0,0,0);
+
+    // Stop all animations
+    scene.stopAllAnimations();
+    if(result.animationGroups) result.animationGroups.forEach(g=>{ g.stop(); g.dispose(); });
+
+    // Build bone index
+    if(result.skeletons && result.skeletons[0]){
+        skeleton = result.skeletons[0];
+        skeleton.bones.forEach(b => boneIndex[b.name] = b);
+        console.log("Bones:", Object.keys(boneIndex));
+    }
+
+}).catch(console.error);
+
+// ─── Helpers ──────────────────────────────
+
+// Convert Mediapipe joint to Babylon Vector3 (scale down, flip Y)
+function jointToVec3(j){
+    return new BABYLON.Vector3(j.x*0.01, -j.y*0.01, j.z*0.01 || 0);
+}
+
+// Compute rotation quaternion from rest pose → target direction
+function rotateBoneFromRest(bone, restDir, fromVec, toVec){
+    const targetDir = toVec.subtract(fromVec).normalize();
+    if(targetDir.length()<0.001) return;
+
+    // Compute axis and angle
+    const axis = BABYLON.Vector3.Cross(restDir, targetDir);
+    const axisLength = axis.length();
+    if(axisLength < 0.0001) return; // vectors almost aligned
+    axis.normalize();
+    const angle = Math.acos(BABYLON.Vector3.Dot(restDir, targetDir));
+    
+    // Apply rotation
+    bone.setRotationQuaternion(BABYLON.Quaternion.RotationAxis(axis, angle), BABYLON.Space.LOCAL);
+    console.log("Rotated bone", bone.name, "axis:", axis, "angle:", angle);
+}
+
+// T-pose rest directions
+const REST_DIRS = {
+    "mixamorig:LeftArm": new BABYLON.Vector3(1,0,0),
+    "mixamorig:LeftForeArm": new BABYLON.Vector3(1,0,0),
+    "mixamorig:LeftHand": new BABYLON.Vector3(1,0,0),
+    "mixamorig:RightArm": new BABYLON.Vector3(-1,0,0),
+    "mixamorig:RightForeArm": new BABYLON.Vector3(-1,0,0),
+    "mixamorig:RightHand": new BABYLON.Vector3(-1,0,0)
+};
+
+// ─── Socket.IO ──────────────────────────────
+const socket = io('http://app.taskflow.cloud:5555');
+
+socket.on('connect', ()=>console.log("Connected to backend"));
+socket.on('disconnect', ()=>console.log("Disconnected"));
+
+// Update arms
+socket.on('joint_update', data=>{
+    if(!skeleton || !data.left_shoulder) return;
+
+    const leftJoints = [
+        {bone:"mixamorig:LeftArm", from:"left_shoulder", to:"left_elbow"},
+        {bone:"mixamorig:LeftForeArm", from:"left_elbow", to:"left_hand"},
+        {bone:"mixamorig:LeftHand", from:"left_hand", to:"left_hand"} // keep orientation along forearm
+    ];
+
+    const rightJoints = [
+        {bone:"mixamorig:RightArm", from:"right_shoulder", to:"right_elbow"},
+        {bone:"mixamorig:RightForeArm", from:"right_elbow", to:"right_hand"},
+        {bone:"mixamorig:RightHand", from:"right_hand", to:"right_hand"}
+    ];
+
+    // LEFT ARM
+    leftJoints.forEach(({bone, from, to})=>{
+        if(!data[from] || !data[to]) return;
+        const b = boneIndex[bone];
+        if(!b) return;
+
+        const fromVec = jointToVec3(data[from]);
+        const toVec = jointToVec3(data[to]);
+        rotateBoneFromRest(b, REST_DIRS[bone], fromVec, toVec);
+    });
+
+    // RIGHT ARM
+    rightJoints.forEach(({bone, from, to})=>{
+        if(!data[from] || !data[to]) return;
+        const b = boneIndex[bone];
+        if(!b) return;
+
+        const fromVec = jointToVec3(data[from]);
+        const toVec = jointToVec3(data[to]);
+        rotateBoneFromRest(b, REST_DIRS[bone], fromVec, toVec);
+    });
+
+    console.log("Left arm data:", data.left_shoulder, data.left_elbow, data.left_hand);
+    console.log("Right arm data:", data.right_shoulder, data.right_elbow, data.right_hand);
+});
+
+// ─── Render Loop ──────────────────────────────
+engine.runRenderLoop(()=>scene.render());
+window.addEventListener("resize",()=>engine.resize());
+</script>
+</body>
+</html>

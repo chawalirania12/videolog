@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Babylon.js Motion Capture</title>
+<script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #111; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #info {
+    position: absolute; top: 16px; left: 16px;
+    color: #fff; font-family: monospace; font-size: 13px;
+    background: rgba(0,0,0,0.5); padding: 8px 12px; border-radius: 6px;
+    pointer-events: none;
+  }
+  #status { color: #f90; }
+</style>
+</head>
+<body>
+<canvas id="renderCanvas"></canvas>
+<div id="info">
+  Socket: <span id="status">connecting...</span><br>
+  Drag to orbit · Scroll to zoom
+</div>
+
+<script>
+// ─── BONE MAP ────────────────────────────────────────────────────────────────
+// HVGirl uses standard Mixamo bone names WITHOUT the "mixamorig:" prefix.
+// If you swap to a different character, open the browser console after loading
+// — all TransformNode names are printed there so you can update this map.
+
+// Each entry: which joint pair defines the bone's direction (parent → child)
+const BONE_DIRECTIONS = [
+  { bone: "mixamorig:LeftShoulder",  from: "left_shoulder",  to: "left_elbow"   },
+  { bone: "mixamorig:RightShoulder", from: "right_shoulder", to: "right_elbow"  },
+
+  { bone: "mixamorig:LeftArm",      from: "left_shoulder",  to: "left_elbow"   },
+  { bone: "mixamorig:RightArm",     from: "right_shoulder", to: "right_elbow"  },
+
+  { bone: "mixamorig:LeftForeArm",  from: "left_elbow",     to: "left_hand"    },
+  { bone: "mixamorig:RightForeArm", from: "right_elbow",    to: "right_hand"   },
+
+  { bone: "mixamorig:LeftUpLeg",    from: "left_hip",       to: "left_knee"    },
+  { bone: "mixamorig:RightUpLeg",   from: "right_hip",      to: "right_knee"   },
+
+  { bone: "mixamorig:LeftLeg",      from: "left_knee",      to: "left_foot"    },
+  { bone: "mixamorig:RightLeg",     from: "right_knee",     to: "right_foot"   },
+
+  { bone: "mixamorig:Spine",        from: "left_hip",       to: "left_shoulder"},
+  { bone: "mixamorig:Spine2",       from: "left_shoulder",  to: "head"         },
+];
+
+// ─── BABYLON SETUP ───────────────────────────────────────────────────────────
+const canvas = document.getElementById("renderCanvas");
+const engine = new BABYLON.Engine(canvas, true);
+const scene  = new BABYLON.Scene(engine);
+
+scene.clearColor = new BABYLON.Color4(0.07, 0.07, 0.09, 1);
+
+// Camera — ArcRotate orbits around character
+const camera = new BABYLON.ArcRotateCamera(
+  "cam", -Math.PI / 2, Math.PI / 3, 5, new BABYLON.Vector3(0, 1, 0), scene
+);
+camera.attachControl(canvas, true);
+camera.lowerRadiusLimit = 1.5;
+camera.upperRadiusLimit = 12;
+camera.wheelPrecision = 50;
+
+// Lights
+const hemi = new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0, 1, 0), scene);
+hemi.intensity = 0.6;
+const dir = new BABYLON.DirectionalLight("dir", new BABYLON.Vector3(-1, -2, -1), scene);
+dir.intensity = 0.8;
+dir.position  = new BABYLON.Vector3(5, 10, 5);
+
+// Ground
+const ground = BABYLON.MeshBuilder.CreateGround("ground", { width: 10, height: 10 }, scene);
+const gmat   = new BABYLON.StandardMaterial("gmat", scene);
+gmat.diffuseColor  = new BABYLON.Color3(0.15, 0.15, 0.18);
+gmat.specularColor = new BABYLON.Color3(0, 0, 0);
+ground.material    = gmat;
+
+// ─── CHARACTER LOADING ───────────────────────────────────────────────────────
+let skeleton  = null;
+let boneIndex = {};   // bone name → Bone object
+let rootMesh  = null;
+
+// Babylon.js official demo character — no download needed
+// const CHARACTER_URL  = "https://assets.babylonjs.com/meshes/";
+const CHARACTER_URL  = "./";
+const CHARACTER_FILE = "HVGirl.glb";
+
+BABYLON.SceneLoader.ImportMeshAsync("", CHARACTER_URL, CHARACTER_FILE, scene).then(result => {
+  rootMesh = result.meshes[0];
+
+  // scale it
+  rootMesh.scaling = new BABYLON.Vector3(0.1, 0.1, 0.1);
+
+  // Stop animation groups (GLB animations)
+  // 🛑 STOP ALL ANIMATIONS
+  scene.stopAllAnimations();
+
+  if (result.animationGroups) {
+    result.animationGroups.forEach(group => {
+      group.stop();
+      group.dispose(); // optional: completely remove them
+    });
+  }
+
+  console.log("Skeletons:", result.skeletons);
+
+  // HVGirl is already scaled in meters — no scaling needed
+  rootMesh.position = new BABYLON.Vector3(0, 0, 0);
+
+  // HVGirl uses TransformNodes for bones (glTF standard), not classic Skeleton
+  // So we grab all transform nodes and build our lookup from those
+//   const allNodes = result.transformNodes;
+//   allNodes.forEach(node => {
+//     boneIndex[node.name] = node;
+//   });
+
+  // Also handle classic skeleton if present
+  if (result.skeletons && result.skeletons[0]) {
+    skeleton = result.skeletons[0];
+    skeleton.bones.forEach(bone => {
+      boneIndex[bone.name] = bone;
+    });
+  } else {
+    // For GLB/glTF we drive TransformNodes directly — set skeleton flag
+    skeleton = { isTransformNodeBased: true };
+  }
+
+  // ── Debug: log all node names so you can verify the bone map ──
+//   console.log("=== All TransformNode names (bones) ===");
+//   allNodes.forEach(n => console.log(" •", n.name));
+
+  document.getElementById("status").style.color = "#0f0";
+  document.getElementById("status").textContent  = "HVGirl loaded ✓";
+
+}).catch(err => {
+  console.error("Failed to load character:", err);
+  document.getElementById("status").textContent  = "GLB load error — check console";
+  document.getElementById("status").style.color = "#f00";
+});
+
+// ─── HELPERS ─────────────────────────────────────────────────────────────────
+
+// Convert payload joint (Y-up, your coordinate space) → Babylon Vector3
+// Your payload has Y increasing downward (canvas coords), so we flip Y
+function jointToVec3(j) {
+    return new BABYLON.Vector3(
+        j.x * 0.01,    // X stays
+        j.y * 0.01,    // Y stays
+        -j.z * 0.01    // Z flipped
+    );
+}
+
+// Rotate a bone/TransformNode so it points from `fromVec` toward `toVec`
+// GLB files use TransformNodes; classic .babylon files use Bone objects
+function rotateBoneToward(bone, fromVec, toVec) {
+    const dir = toVec.subtract(fromVec);
+    if (dir.length() < 0.001) return;
+    dir.normalize();
+
+    const parent = bone.getParent();
+    let localDir = dir.clone();
+
+    if (parent) {
+        const invParent = BABYLON.Matrix.Invert(parent.getWorldMatrix());
+        localDir = BABYLON.Vector3.TransformNormal(dir, invParent).normalize();
+    }
+
+    const q = new BABYLON.Quaternion();
+    BABYLON.Quaternion.FromLookDirectionLHToRef(localDir, BABYLON.Vector3.Up(), q);
+
+    // Optional: offset correction for Mixamo T-pose
+    // Many Mixamo characters need a 90° rotation around Y
+    const offset = BABYLON.Quaternion.RotationAxis(BABYLON.Vector3.Up(), Math.PI / 2);
+    q.multiplyToRef(offset, q);
+
+    bone.setRotationQuaternion(q, BABYLON.Space.LOCAL);
+}
+
+// ─── SOCKET.IO ───────────────────────────────────────────────────────────────
+const socket = io('http://app.taskflow.cloud:5555');
+
+socket.on('connect', () => {
+  document.getElementById("status").textContent  = "connected";
+  document.getElementById("status").style.color = "#0f0";
+});
+
+socket.on('disconnect', () => {
+  document.getElementById("status").textContent  = "disconnected";
+  document.getElementById("status").style.color = "#f90";
+});
+
+socket.on('joint_update', (data) => {
+    if (!skeleton || !data.left_hip) return;
+
+    // Root position = midpoint of hips
+    if (rootMesh) {
+        const midX = (data.left_hip.x + data.right_hip.x) / 2 * 0.01;
+        const midY = (data.left_hip.y + data.right_hip.y) / 2 * 0.01;
+        const midZ = -(data.left_hip.z + data.right_hip.z) / 2 * 0.01; // flip Z
+        rootMesh.position.set(midX, midY, midZ);
+    }
+
+    // Apply bone rotations
+    BONE_DIRECTIONS.forEach(({ bone: boneName, from, to }) => {
+        if (!data[from] || !data[to]) return;
+        const bone = boneIndex[boneName];
+        if (!bone) return;
+
+        const fromVec = jointToVec3(data[from]);
+        const toVec   = jointToVec3(data[to]);
+        rotateBoneToward(bone, fromVec, toVec);
+    });
+});
+
+// ─── RENDER LOOP ─────────────────────────────────────────────────────────────
+engine.runRenderLoop(() => scene.render());
+window.addEventListener("resize", () => engine.resize());
+</script>
+</body>
+</html>
